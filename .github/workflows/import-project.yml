@@ -1,0 +1,75 @@
+name: Import project source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/import-project.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  import-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify package and stage complete project
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import io
+          import pathlib
+          import subprocess
+          import zipfile
+
+          parts = sorted(pathlib.Path(".codex-import").glob("part-*.b64"))
+          if len(parts) != 46:
+              raise RuntimeError("Expected 46 source package parts")
+          encoded = "".join(part.read_text(encoding="ascii") for part in parts)
+          package = base64.b64decode(encoded, validate=True)
+          if hashlib.sha256(package).hexdigest() != "e1acb97ce67eea38bb6daa0d746be383eae03e8f4127bf4e548f8acf704720f0":
+              raise RuntimeError("Source package checksum mismatch")
+
+          records = []
+          with zipfile.ZipFile(io.BytesIO(package)) as source:
+              entries = [entry for entry in source.infolist() if not entry.is_dir()]
+              if len(entries) != 665:
+                  raise RuntimeError("Source file count mismatch")
+              names = set()
+              for entry in entries:
+                  path = pathlib.PurePosixPath(entry.filename)
+                  if path.is_absolute() or ".." in path.parts or ".git" in path.parts:
+                      raise RuntimeError("Invalid source path")
+                  if entry.filename in names or entry.filename.startswith(".codex-import/"):
+                      raise RuntimeError("Unexpected source entry")
+                  names.add(entry.filename)
+                  content = source.read(entry)
+                  sha = subprocess.check_output(
+                      ["git", "hash-object", "-w", "--stdin"], input=content
+                  ).decode("ascii").strip()
+                  expected = hashlib.sha1(
+                      b"blob " + str(len(content)).encode("ascii") + b"\0" + content
+                  ).hexdigest()
+                  if sha != expected:
+                      raise RuntimeError("Source blob checksum mismatch")
+                  mode = "100755" if entry.filename.endswith("/gradlew") else "100644"
+                  records.append(f"{mode} {sha}\t{entry.filename}\0")
+
+          subprocess.run(["git", "rm", "-r", "--cached", "--", ".codex-import"], check=True)
+          subprocess.run(
+              ["git", "update-index", "--add", "-z", "--index-info"],
+              input="".join(records).encode("utf-8"), check=True
+          )
+          print("Verified and staged 665 project files")
+          PY
+      - name: Commit and publish complete project
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Add Laravel backend, Expo frontend, and project documentation"
+          git push origin HEAD:main
