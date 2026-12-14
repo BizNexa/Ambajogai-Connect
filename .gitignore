@@ -1,0 +1,27 @@
+# Dependencies and generated output
+node_modules/
+vendor/
+.expo/
+dist/
+web-build/
+coverage/
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+auth.json
+*.pem
+*.key
+*.p12
+*.p8
+*.jks
+*.mobileprovision
+
+# Local IDE and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+*.tsbuildinfo
