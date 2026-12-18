@@ -5,7 +5,7 @@ function setup(){
  const sqlite=new DatabaseSync(':memory:')
  sqlite.exec(readFileSync('migrations/0001_city.sql','utf8'))
  const DB={
-  prepare(sql){return {bind(...args){
+  prepare(sql){return {run:()=>sqlite.prepare(sql).run(),bind(...args){
    const stmt=sqlite.prepare(sql)
    return {first:()=>stmt.get(...args),all:()=>({results:stmt.all(...args)}),run:()=>({meta:stmt.run(...args)})}
   }}},

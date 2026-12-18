@@ -1,4 +1,4 @@
-name: City checks
+name: City checks and deployment
 on:
   push:
     branches: [main, development, 'feature/**']
@@ -19,5 +19,42 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install --no-fund
+      - run: npm ci --no-fund
       - run: npm test
+      - run: npm run build
+      - run: npm run migrate
+      - run: node tests/d1.mjs
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+  deploy:
+    needs: verify
+    if: github.event_name == 'push' && vars.CITY_DEPLOY_ENABLED == 'true' && (github.ref_name == 'main' || github.ref_name == 'development')
+    runs-on: ubuntu-latest
+    concurrency: city-${{ github.ref_name }}
+    environment: ${{ github.ref_name == 'main' && 'production' || 'development' }}
+    env:
+      TARGET: ${{ github.ref_name == 'main' && 'production' || 'development' }}
+      D1_ID: ${{ vars.D1_ID }}
+      OTHER_D1_ID: ${{ vars.OTHER_D1_ID }}
+      TURNSTILE_SITE: ${{ vars.TURNSTILE_SITE }}
+      SEARCH_CONSOLE: ${{ vars.SEARCH_CONSOLE }}
+      PUBLIC_CONTACT: ${{ vars.PUBLIC_CONTACT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: node configure.mjs "$TARGET" && npx wrangler deploy --dry-run --config runtime.json
+      - name: Verify secrets and migrate before deploying
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          secrets=$(npx wrangler secret list --config runtime.json)
+          for key in OTP_KEY MSG91_KEY MSG91_TEMPLATE TURNSTILE_SECRET; do
+            jq -e --arg key "$key" 'any(.[]; .name == $key)' <<< "$secrets" >/dev/null
+          done
+          npx wrangler d1 migrations apply DB --remote --config runtime.json
+          npx wrangler deploy --config runtime.json
