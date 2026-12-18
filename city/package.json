@@ -1,0 +1,23 @@
+{
+  "name": "ambajogai-city",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "wrangler dev --ip 127.0.0.1",
+    "migrate": "wrangler d1 migrations apply DB --local",
+    "test": "node --test tests/*.test.mjs",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "dependencies": {
+    "jpeg-js": "0.4.4"
+  },
+  "devDependencies": {
+    "wrangler": "4.176.0",
+    "playwright": "1.66.1"
+  }
+}
