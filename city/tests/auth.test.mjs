@@ -29,6 +29,12 @@ test('expiry, attempt ceiling, resend protection and single consumption',async()
 test('production never uses local console OTP',async()=>{
  await rejects(send({...setup(),MODE:'production'},req,{phone}),r=>r.status===503)
 })
+test('OTP generation preserves leading zeros and accepts all six digits',async(t)=>{
+ t.mock.method(crypto,'getRandomValues',array=>{array[0]=36889;return array})
+ const e=setup(),f=await challenge(e)
+ equal(f.code,'036889')
+ ok(await verify(e,f,req))
+})
 test('foreign keys and failed batches roll back',()=>{
  const e=setup()
  throws(()=>e.DB.batch([e.DB.prepare("INSERT INTO users(id,phone) VALUES('a','1')").bind(),e.DB.prepare("INSERT INTO members VALUES('a','fake')").bind()]))
