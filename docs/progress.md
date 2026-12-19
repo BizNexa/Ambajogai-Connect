@@ -4,7 +4,7 @@
 
 - GitHub feature branch `feature/city-workers`: [workflow run 50450122043](https://github.com/BizNexa/Ambajogai-Connect/actions/runs/50450122043) succeeded after fixing leading-zero OTP generation and adding deterministic regression coverage. No deployment was requested.
 - Local Node tests: 23 passing, covering OTP, database rollback, moderation of all 14 content types, and HTTP publication, uploads, and expiry.
-- Local Worker dry-run build and isolated Wrangler D1/R2 integration passed; durable state and object put/read/delete verified.
+- Local Worker dry-run build and isolated Wrangler D1/R2 integration passed; durable state and object put/read/delete verified. Isolated local D1/R2 snapshot restore verified publication, audit, media, and source isolation.
 - Browser test passed for login, submission, staff review, publication, search, details, and responsive layout.
 - Local D1 reports no pending migrations. The local-only OTP signing key is generated in ignored configuration, not committed.
 
@@ -19,4 +19,4 @@
 - Confirm the local preview is reachable from the user's browser and verify automatic refresh on source edits. Use `npm.cmd --prefix "C:\Users\N\Desktop\Digital Product\ambajogai.com\city" run preview` from Windows PowerShell.
 - Validate complete English/Marathi parity, accessibility, all module-specific fields, business features, staff permissions, and content management workflows.
 - Verify production provider configuration with a sandbox OTP, Turnstile, separate cloud resources, appropriate secrets, and contact details.
-- Perform backup/restore rehearsal and staging smoke tests; production deployment remains disabled until authorized.
+- Perform remote staging backup/restore rehearsal and staging smoke tests; production deployment remains disabled until authorized.

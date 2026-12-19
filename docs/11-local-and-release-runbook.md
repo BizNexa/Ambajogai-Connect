@@ -26,7 +26,7 @@ Do not run the example when the file already exists. Console OTP is permitted on
 npm.cmd run verify
 ```
 
-Unit / HTTP tests use isolated in-memory SQLite with all migrations. Real Wrangler D1 tests use a fresh isolated local persistence directory. The browser suite uses Playwright and an ephemeral HTTP server; Windows uses installed Chrome, and Linux CI installs Chromium. None of these steps writes to production.
+Unit / HTTP tests use isolated in-memory SQLite with all migrations. Real Wrangler D1/R2 tests use a fresh isolated local persistence directory, rehearse a stopped snapshot restore into another directory, verify public content, audit and media, and confirm the source is unaffected. This does not replace a remote staging backup drill. The browser suite uses Playwright and an ephemeral HTTP server; Windows uses installed Chrome, and Linux CI installs Chromium. None of these steps writes to production.
 
 ## Initial staff bootstrap (authorized operator only)
 
