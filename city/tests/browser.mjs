@@ -4,6 +4,7 @@ import {chromium} from 'playwright'
 import {ok,equal} from 'node:assert/strict'
 import {handle} from '../src/worker.js'
 import {setup} from './db.mjs'
+import {modules} from '../src/domain.js'
 
 async function main(){
  const env=setup(),codes=[],errors=[]
@@ -42,8 +43,10 @@ async function main(){
   const visitor=await browser.newPage({baseURL})
   for(const width of [320,390,768,1440]){
    await visitor.setViewportSize({width,height:900})
-   for(const url of ['/en','/mr','/mr/property','/en/login']){
-    await visitor.goto(url)
+   for(const url of ['/en','/mr','/en/login',...Object.keys(modules).map(k=>'/mr/'+k)]){
+    const response=await visitor.goto(url)
+    equal(response.status(),200,url)
+    equal(await visitor.locator('html').getAttribute('lang'),url.startsWith('/mr')?'mr':'en')
     ok(await visitor.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),url+' overflow at '+width)
    }
    if(process.env.SCREENSHOTS){
@@ -54,7 +57,7 @@ async function main(){
   const owner=await signIn('9999999991'),reviewer=await signIn('9999999992')
   env.sqlite.exec("INSERT INTO members SELECT id,'super' FROM users WHERE phone='9999999992'")
   await owner.goto('/en/post?module=market')
-  for(const [k,v] of Object.entries({title:'Local bicycle',body:'Recently serviced',seller:'Test owner',contact:'9876543210',price:'1200'}))await owner.locator(`[name="${k}"]`).fill(v)
+  for(const [k,v] of Object.entries({title:'Local bicycle',body:'Recently serviced',titleMr:'स्थानिक सायकल',bodyMr:'नुकतीच दुरुस्ती केली',seller:'Test owner',contact:'9876543210',price:'1200'}))await owner.locator(`[name="${k}"]`).fill(v)
   for(const k of ['category','location','condition','terms'])await owner.locator(`[name="${k}"]`).selectOption({index:1})
   await owner.getByRole('button',{name:'Submit for review'}).click()
   await owner.waitForURL('**/en/account')
@@ -71,6 +74,16 @@ async function main(){
   await visitor.locator('input[name=q]').press('Enter')
   await visitor.getByText('Local bicycle',{exact:true}).first().click()
   await visitor.getByText('Recently serviced',{exact:true}).waitFor()
+  await visitor.getByRole('link',{name:'मराठी',exact:true}).click()
+  await visitor.getByRole('heading',{name:'स्थानिक सायकल',exact:true}).waitFor()
+  await owner.goto('/en/account')
+  await owner.getByRole('button',{name:'Mark sold',exact:true}).click()
+  await owner.waitForURL('**/en/account')
+  await visitor.reload()
+  await visitor.getByRole('heading',{name:'404',exact:true}).waitFor()
+  await owner.getByRole('button',{name:'Sign out',exact:true}).click()
+  await owner.waitForURL('**/en')
+  await owner.goto('/en/account');await owner.waitForURL('**/en/login')
   equal(errors.length,0,JSON.stringify(errors))
   original('Passed browser OTP, submission, review, search, detail and layout checks')
  }finally{await browser?.close();server.close();server.closeAllConnections();console.log=original}

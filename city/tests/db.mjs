@@ -1,9 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
-import { readFileSync } from 'node:fs'
+import { readFileSync,readdirSync } from 'node:fs'
 
 function setup(){
  const sqlite=new DatabaseSync(':memory:')
- sqlite.exec(readFileSync('migrations/0001_city.sql','utf8'))
+ for(const name of readdirSync('migrations').filter(x=>x.endsWith('.sql')).sort())sqlite.exec(readFileSync('migrations/'+name,'utf8'))
  const DB={
   prepare(sql){return {run:()=>sqlite.prepare(sql).run(),bind(...args){
    const stmt=sqlite.prepare(sql)

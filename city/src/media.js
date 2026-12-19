@@ -28,13 +28,14 @@ async function upload(e,u,files){
 async function media(e,u,key,variant){
  assert(/^[a-f0-9-]{36}$/.test(key)&&(!variant||variant==='small'),404)
  const p=await one(e,`SELECT p.id,p.owner,p.module, EXISTS(SELECT 1 FROM live WHERE id=p.id) visible FROM posts p JOIN json_each(p.details,'$.images') j WHERE j.value=?`,key)
- assert(p&&(p.visible||p.owner===u?.id||canReview(u,p.module)),404)
+ const icon=p?null:await one(e,`SELECT c.id,c.active AND (c.parent IS NULL OR EXISTS(SELECT 1 FROM categories b WHERE b.id=c.parent AND b.active=1)) visible FROM categories c WHERE c.icon=?`,key)
+ assert(p&&(p.visible||p.owner===u?.id||canReview(u,p.module))||icon&&(icon.visible||u?.can('manage')),404)
  const obj=await e.MEDIA.get(key+(variant?'/small':''))
  assert(obj,404)
  return new Response(obj.body,{headers:{'Content-Type':'image/jpeg','X-Robots-Tag':'noindex'}})
 }
 async function cleanup(e){
- const stale=await rows(e,`SELECT id FROM media WHERE created<unixepoch()-86400 AND NOT EXISTS(SELECT 1 FROM posts p JOIN json_each(p.details,'$.images') j WHERE j.value=media.id) LIMIT 50`)
+ const stale=await rows(e,`SELECT id FROM media WHERE created<unixepoch()-86400 AND NOT EXISTS(SELECT 1 FROM posts p JOIN json_each(p.details,'$.images') j WHERE j.value=media.id) AND NOT EXISTS(SELECT 1 FROM categories WHERE icon=media.id) LIMIT 50`)
  for(const {id} of stale){
   await e.MEDIA.delete([id,id+'/small'])
   await run(e,'DELETE FROM media WHERE id=?',id)

@@ -2,6 +2,23 @@ import {one,run,uid,assert,now} from './auth.js'
 
 const modules={business:'Businesses|व्यवसाय',food:'Food & restaurants|खाद्यपदार्थ',market:'Buy & sell|खरेदी विक्री',property:'Property|मालमत्ता',jobs:'Jobs|नोकरी',services:'Local services|सेवा',news:'News|बातम्या',events:'Events|कार्यक्रम',education:'Education|शिक्षण',healthcare:'Healthcare|आरोग्य',travel:'Travel|प्रवास',community:'Community|समुदाय',offers:'Offers|ऑफर',ads:'Advertisements|जाहिराती'}
 const profiles=['business','food','services','healthcare','travel','education']
+const catalogLimit=12
+const catalogKinds={product:'Product|उत्पादन',service:'Service|सेवा',menu:'Menu item|मेनूमधील पदार्थ'}
+function catalogData(f,m,old){
+ if(!profiles.includes(m))return []
+ if(f.catalogMode!=='1')return Array.isArray(old)?old:[]
+ const items=[]
+ for(let i=0;i<catalogLimit;i++){
+  const get=k=>(f['catalog'+k+i]||'').trim()
+  const name=get('Name'),nameMr=get('NameMr'),kind=get('Kind'),price=get('Price'),description=get('Description'),descriptionMr=get('DescriptionMr')
+  if(!name&&!nameMr&&!price&&!description&&!descriptionMr&&!kind)continue
+  assert(name&&name.length<=100&&nameMr.length<=100&&description.length<=400&&descriptionMr.length<=400&&Object.hasOwn(catalogKinds,kind))
+  assert(kind!=='menu'||m==='food')
+  assert(!price||/^\d{1,9}(?:\.\d{1,2})?$/.test(price))
+  items.push({name,nameMr,kind,price:price===''?null:Number(price),description,descriptionMr})
+ }
+ return items
+}
 const labels={
  title:'Title or name|शीर्षक किंवा नाव',body:'Description|वर्णन',titleMr:'Marathi title|मराठी शीर्षक',bodyMr:'Marathi description|मराठी माहिती',contact:'Public mobile|सार्वजनिक मोबाइल',whatsapp:'WhatsApp number|व्हॉट्सॲप क्रमांक',address:'Address|पत्ता',maps:'Map URL|नकाशाची लिंक',website:'Website|वेबसाइट',social:'Social link|समाजमाध्यम लिंक',hours:'Opening hours|वेळ',products:'Products and services|उत्पादने आणि सेवा',cuisine:'Cuisine|खाद्यप्रकार',menu:'Menu|मेनू',seller:'Posted by|जाहिरातदार',price:'Price ₹|किंमत ₹',terms:'Terms|अट',condition:'Condition|स्थिती',size:'Area|क्षेत्रफळ',unit:'Unit|एकक',beds:'Bedrooms|शयनकक्ष',baths:'Bathrooms|स्नानगृह',furnishing:'Furnishing|फर्निचर',employer:'Employer|नियोक्ता',qualification:'Qualification|पात्रता',experience:'Experience|अनुभव',employment:'Employment type|नोकरी प्रकार',salaryMax:'Maximum monthly salary ₹|कमाल मासिक पगार ₹',author:'Author|लेखक',summary:'Summary|सारांश',language:'Language|भाषा',organizer:'Organizer|आयोजक',venue:'Venue|ठिकाण',registration:'Registration URL|नोंदणी लिंक',starts:'Starts (IST)|सुरुवात',ends:'Ends (IST)|शेवट',parent:'Business|व्यवसाय',placement:'Placement|जाहिरात स्थान',seo:'SEO title|एसईओ शीर्षक',description:'SEO description|एसईओ वर्णन',ownerName:'Owner name (private)|मालकाचे नाव (खाजगी)',slug:'URL name|लिंक नाव'}
 const fields={
@@ -46,9 +63,11 @@ async function submit(e,u,f,images=[]){
  const start=dateNumber(starts)??0,end=dateNumber(ends)??(m==='market'?now()+90*86400:null)
  assert(Number.isSafeInteger(start)&&(!ends||Number.isSafeInteger(end))&&(end===null||end>Math.max(now(),start)))
  if(parent)assert(await one(e,`SELECT id FROM live WHERE owner=? AND id=? AND module IN ('business','food','services','education','healthcare','travel')`,owner,parent))
- assert(await one(e,'SELECT id FROM categories WHERE active=1 AND module=? AND id=?',m,f.category))
+ assert(await one(e,'SELECT c.id FROM categories c WHERE c.active=1 AND c.module=? AND c.id=? AND (c.parent IS NULL OR EXISTS(SELECT 1 FROM categories p WHERE p.id=c.parent AND p.active=1 AND p.module=c.module))',m,f.category))
  assert(await one(e,`SELECT id FROM locations WHERE id=? AND kind IN ('city','locality','village')`,f.location))
- const current=p?JSON.parse(p.details).images||[]:[]
+ const previous=p?JSON.parse(p.details):{}
+ const current=previous.images||[]
+ if(profiles.includes(m))details.catalog=catalogData(f,m,previous.catalog)
  details.images=[...current.filter(k=>!f['remove-'+k]),...images]
  assert(details.images.length<=6)
  const slug=p?.slug||((custom||title).normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\d]+/gu,'-').slice(0,80).replace(/^-|-$/g,'')||m)+'-'+id.slice(0,10)
@@ -79,4 +98,4 @@ async function change(e,u,f){
  assert(await one(e,`UPDATE posts SET ${sql},actor=?,reason=?,version=version+1,updated=unixepoch() WHERE id=? AND version=? RETURNING id`,...(flag?[]:[action]),u.id,reason,p.id,p.version),409)
 }
 
-export { modules,profiles,labels,spec,choices,numeric,links,canReview,canPost,dateValue,oldRecord,submit,allowed,change }
+export { modules,profiles,labels,spec,choices,numeric,links,canReview,canPost,dateValue,oldRecord,submit,allowed,change,catalogLimit,catalogKinds }

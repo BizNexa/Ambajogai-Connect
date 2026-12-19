@@ -3,21 +3,28 @@ import {modules,profiles,spec,labels,choices,numeric,links,canPost,canReview,old
 import {context,h,input,hidden,opt,list,btn,field,form,link,optionPairs,stages,actions} from './view.js'
 import {identity,send,verify,local} from './auth.js'
 import {change,submit} from './domain.js'
-import {home,detail,browse} from './public.js'
+import {home,detail,browse,metric} from './public.js'
 import {editor,account} from './personal.js'
 import {admin,manage} from './staff.js'
 import {upload,media,maintenance,cleanup} from './media.js'
 
 const redirect=(location,cookie)=>new Response(null,{status:303,headers:{location,...(cookie?{'Set-Cookie':cookie}:{})}})
 const cookie=(secret,dev)=>`city=${secret}; HttpOnly; Path=/; Max-Age=${secret?86400:0}; SameSite=Lax${dev?'':'; Secure'}`
+async function boundedForm(req,max){
+ const declared=req.headers.get('content-length')
+ if(declared!==null)assert(/^\d+$/.test(declared)&&Number(declared)<=max,413)
+ assert(/^(multipart\/form-data|application\/x-www-form-urlencoded)(?:;|$)/i.test(req.headers.get('content-type')||''),415)
+ assert(req.body)
+ const reader=req.body.getReader(),parts=[];let total=0
+ try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>max){await reader.cancel();assert(false,413)}parts.push(value)}}finally{reader.releaseLock()}
+ try{return await new Response(new Blob(parts),{headers:{'content-type':req.headers.get('content-type')}}).formData()}catch{assert(false,400)}
+}
 async function post(c,req,k){
  const {u,e,L,url,t,layout}=c
  assert(req.headers.get('origin')===url.origin,403)
- const max=k==='submit'?7000000:64000
- assert(Number(req.headers.get('content-length')||0)<=max,413)
- assert(/^(multipart\/form-data|application\/x-www-form-urlencoded)/i.test(req.headers.get('content-type')||''),415)
+ const max=k==='submit'?7000000:k==='manage'?1200000:64000
  if(!['send','verify'].includes(k))assert(u,401)
- const formData=await req.formData()
+ const formData=await boundedForm(req,max)
  const f=Object.fromEntries([...formData].filter(([k,v])=>typeof v==='string'))
  const dev=local(e,url)
  if(k==='send'){
@@ -32,6 +39,10 @@ async function post(c,req,k){
   assert(f.name?.trim()&&f.name.length<=70)
   await run(e,'UPDATE users SET name=? WHERE id=?',f.name.trim(),u.id)
  }else if(k==='submit'){
+  const existing=f.id?await oldRecord(e,f.id):null
+  assert(existing&&existing.owner!==u.id?canReview(u,existing.module):canPost(u,existing?.module||f.module),403)
+  assert(!existing||existing.owner!==u.id||existing.status!=='suspended',403)
+  assert(!existing||existing.version===+f.version,409)
   await limit(e,'post'+u.id,40,3600)
   const id=await submit(e,u,f,await upload(e,u,formData.getAll('images')))
   if(f.id&&u.staff&&(await oldRecord(e,id)).owner!==u.id)return redirect(L+'/admin/'+id)
@@ -39,7 +50,11 @@ async function post(c,req,k){
   await change(e,u,f)
   if(u.staff&&(await oldRecord(e,f.id)).owner!==u.id)return redirect(L+'/admin/'+f.id)
  }else if(k==='manage'){
-  await manage(e,u,f);return redirect(L+'/admin?'+new URLSearchParams({tab:f.tab||'queue',module:f.module||''}))
+  assert(u.can('manage'),403)
+  const files=formData.getAll('images').filter(file=>file.size)
+  assert(!files.length||f.op==='category'&&files.length===1)
+  const icons=files.length?await upload(e,u,files):[]
+  await manage(e,u,f,icons[0]);return redirect(L+'/admin?'+new URLSearchParams({tab:f.tab||'queue',module:f.module||''}))
  }else if(k==='save'){
   assert(await one(e,'SELECT id FROM live WHERE id=?',f.id),404)
   if(await one(e,'SELECT post FROM saved WHERE uid=? AND post=?',u.id,f.id))await run(e,'DELETE FROM saved WHERE uid=? AND post=?',u.id,f.id)
@@ -84,15 +99,18 @@ async function route(req,e){
  const c=context(e,url,u,lang)
  const {L,q,layout,t,footer}=c
  if(req.method==='POST')return post(c,req,k)
- if(!k)return home(c)
+ if(!k){if(req.method==='GET')await metric(e,'visit','home');return home(c)}
  if(k==='search'||k==='suggest'){
   assert(!q.module||Object.hasOwn(modules,q.module))
+  if(k==='search'&&req.method==='GET')await metric(e,'visit','search')
   return browse(c,q.module||'',k==='suggest')
  }
  if(Object.hasOwn(modules,k)){
   let slug
   try{slug=decodeURIComponent(id)}catch{assert(false,404)}
-  return id?detail(c,k,slug):browse(c,k)
+  const response=await (id?detail(c,k,slug,req.method==='GET'):browse(c,k))
+  if(req.method==='GET')await metric(e,'visit',k)
+  return response
  }
  if(k==='login'){
   const title=t('Sign in or register|लॉग इन किंवा नोंदणी')
@@ -117,7 +135,7 @@ async function handle(req,e){
   const status=err instanceof Response?err.status:500
   if(status===500)console.error('request failed',err.name,err.stack?.split('\n')[1])
   const mr=new URL(req.url).pathname.startsWith('/mr')
-  const messages={400:'Check the required fields and dates.|माहिती व तारीख तपासा.',401:'Code or session invalid or expired.|कोड किंवा सत्र वैध नाही.',403:'Access denied.|परवानगी नाही.',404:'Page unavailable.|पृष्ठ उपलब्ध नाही.',409:'This record changed. Reload before continuing.|माहिती बदलली आहे. पुन्हा उघडा.',429:'Too many attempts. Try again later.|काही वेळाने पुन्हा प्रयत्न करा.',503:'Sign-in service unavailable.|लॉग इन सेवा उपलब्ध नाही.'}
+  const messages={400:'Check the required fields and dates.|माहिती व तारीख तपासा.',401:'Code or session invalid or expired.|कोड किंवा सत्र वैध नाही.',403:'Access denied.|परवानगी नाही.',404:'Page unavailable.|पृष्ठ उपलब्ध नाही.',409:'This record changed. Reload before continuing.|माहिती बदलली आहे. पुन्हा उघडा.',413:'The submission is too large. Reduce the images or text.|माहिती मोठी आहे. फोटो किंवा मजकूर कमी करा.',415:'Unsupported submission format.|माहितीचा प्रकार समर्थित नाही.',429:'Too many attempts. Try again later.|काही वेळाने पुन्हा प्रयत्न करा.',503:'Sign-in service unavailable.|लॉग इन सेवा उपलब्ध नाही.'}
   res=new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/city.css"><main class="wrap"><h1>${status}</h1><p>${(messages[status]||'Unable to complete request.|विनंती पूर्ण झाली नाही.').split('|')[mr?1:0]}</p><a href="/${mr?'mr':'en'}">${mr?'मुख्यपृष्ठ':'Home'}</a></main>`,{status,headers:{'content-type':'text/html; charset=utf-8','X-Robots-Tag':'noindex'}})
  }
  const headers=new Headers(res.headers)

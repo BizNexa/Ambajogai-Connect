@@ -1,5 +1,5 @@
 import {rows} from './auth.js'
-import {modules,dateValue} from './domain.js'
+import {modules,dateValue,catalogKinds} from './domain.js'
 
 const h=v=>String(v??'').replace(/[<>&"']/g,x=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[x]))
 const input=(key,value='',type='text',extra='')=>`<input name="${key}" type="${type}" value="${h(value)}" ${extra}>`
@@ -11,13 +11,18 @@ const field=(label,control)=>`<label>${h(label)}${control}</label>`
 const form=(action,body,extra='')=>`<form method="post" action="${action}" ${extra}>${body}</form>`
 const link=(url,caption,cl='')=>`<a href="${h(url)}" class="${cl}">${h(caption)}</a>`
 const optionPairs=arr=>arr.map(x=>[x,x])
+function catalogView(c,items=[]){
+ if(!Array.isArray(items)||!items.length)return ''
+ const {t,mr,money}=c
+ return `<section aria-label="${t('Products and services|उत्पादने आणि सेवा')}" class="catalog"><h2>${t('Products and services|उत्पादने आणि सेवा')}</h2><div class="catalog-grid">${items.map(x=>`<article class="catalog-card"><small>${t(catalogKinds[x.kind])}</small><h3>${h(mr&&x.nameMr||x.name)}</h3>${x.price==null?'':`<strong>${money(x.price)}</strong>`}${x.description||x.descriptionMr?`<p>${h(mr&&x.descriptionMr||x.description)}</p>`:''}</article>`).join('')}</div></section>`
+}
 const stages={pending:'Pending|प्रलंबित',draft:'Draft|मसुदा',review:'Under review|तपासणी',approved:'Approved|मंजूर',published:'Published|प्रकाशित',rejected:'Rejected|नामंजूर',changes:'Changes requested|बदल आवश्यक',withdrawn:'Withdrawn|मागे घेतले',inactive:'Inactive|निष्क्रिय',expired:'Expired|मुदत संपली',sold:'Sold|विकले',suspended:'Suspended|निलंबित'}
 const actions={review:'Start review|तपासणी सुरू करा',approved:'Approve|मंजूर करा',published:'Publish|प्रकाशित करा',changes:'Request changes|बदल सुचवा',rejected:'Reject|नाकारा',withdrawn:'Withdraw|मागे घ्या',inactive:'Deactivate|निष्क्रिय करा',sold:'Mark sold|विकले',suspended:'Suspend|निलंबित करा',pending:'Reopen|पुन्हा उघडा'}
 function context(e,url,u,lang){
  const mr=lang==='mr',L='/'+lang,t=str=>str?.split('|')[mr?1:0]||str?.split('|')[0]||'',q=Object.fromEntries(url.searchParams)
  const mod=k=>t(modules[k]), name=p=>mr&&JSON.parse(p.details).titleMr||p.title
  const places=async()=> (await rows(e,"SELECT * FROM locations WHERE kind IN ('city','village','locality') ORDER BY id LIMIT 300")).map(x=>[x.id,x[lang]])
- const cats=async m=>(await rows(e,'SELECT * FROM categories WHERE module=? AND active=1 ORDER BY rank,id LIMIT 300',m)).map(x=>[x.id,x[lang]])
+ const cats=async m=>(await rows(e,'SELECT c.*,p.en parenten,p.mr parentmr FROM categories c LEFT JOIN categories p ON p.id=c.parent WHERE c.module=? AND c.active=1 AND (c.parent IS NULL OR (p.active=1 AND p.module=c.module)) ORDER BY coalesce(p.rank,c.rank),coalesce(c.parent,c.id),c.parent IS NOT NULL,c.rank,c.id LIMIT 300',m)).map(x=>[x.id,(x.parent?x['parent'+lang]+' / ':'')+x[lang]])
  const href=p=>`${L}/${p.module}/${encodeURIComponent(p.slug)}`
  const money=n=>n==null?'':'₹'+Number(n).toLocaleString('en-IN')
  const nav=Object.keys(modules)
@@ -39,7 +44,8 @@ function context(e,url,u,lang){
  function cards(items){
  return items.length?`<div class="grid">${items.map(p=>{
   const d=JSON.parse(p.details),img=d.images?.[0]
-  return `<a class="card" href="${href(p)}">${img?`<img src="/media/${img}/small" alt="" loading="lazy">`:''}<div><small>${h(mod(p.module))} · ${h(mr?p.areamr:p.area)}</small><h3>${h(name(p))}${p.verified?' ✓':''}</h3><p>${h((mr&&d.bodyMr||p.body).slice(0,110))}</p><strong>${money(p.price)}</strong>${p.ends?`<small>${h(dateValue(p.ends).replace('T',' '))} IST</small>`:''}</div></a>`
+  const parent=mr&&p.parentTitleMr||p.parentTitle
+  return `<article class="card"><a class="card-main" href="${href(p)}">${img?`<img src="/media/${img}/small" alt="" loading="lazy">`:''}<div><small>${h(mod(p.module))} · ${h(mr?p.areamr:p.area)}${p.cat?' · '+h(mr?p.catmr:p.cat):''}</small><h3>${h(name(p))}</h3>${p.verified?`<small>${t('✓ Staff verified business|✓ व्यवसायाची स्वतंत्र पडताळणी')}</small>`:''}${parent?`<p>${h(parent)}</p>`:''}<p>${h((mr&&d.bodyMr||p.body).slice(0,110))}</p><strong>${money(p.price)}</strong>${p.ends?`<small>${h(dateValue(p.ends).replace('T',' '))} IST</small>`:''}</div></a>${d.contact?`<div class="card-actions">${link('tel:+91'+d.contact,t('Call|फोन करा'))}${d.whatsapp?link('https://wa.me/91'+d.whatsapp,'WhatsApp'):''}</div>`:''}</article>`
  }).join('')}</div>`:`<div class="empty"><h3>${t('No matching listings|जाहिराती सापडल्या नाहीत')}</h3><p>${t('Try another area or share a local listing.|दुसरा परिसर निवडा किंवा जाहिरात द्या.')}</p>${link(L,t('Explore categories|विभाग पहा'))} · ${link(L+'/post',t('Post an ad|जाहिरात द्या'))}</div>`
  }
  const page=Math.max(1,Math.min(10000,parseInt(q.page)||1))
@@ -47,4 +53,4 @@ function context(e,url,u,lang){
  return {e,url,u,lang,mr,L,t,q,mod,name,places,cats,href,money,nav,footer,search,layout,cards,page,pager}
 }
 
-export { context,h,input,hidden,opt,list,btn,field,form,link,optionPairs,stages,actions }
+export { context,h,input,hidden,opt,list,btn,field,form,link,optionPairs,stages,actions,catalogView }
