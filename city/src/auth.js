@@ -36,7 +36,7 @@ async function send(e,req,f){
  await limit(e,'total',Number(e.SMS_DAILY_LIMIT||500),86400)
  let num
  do{num=crypto.getRandomValues(new Uint32Array(1))[0]}while(num>=4294000000)
- const code=String(num%1000000).padStart(6)
+ const code=String(num%1000000).padStart(6,'0')
  const hash=await digest(`${e.OTP_KEY}:${phone}:${code}`)
  await run(e,'INSERT OR REPLACE INTO otp VALUES(?,?,?,0)',phone,hash,now()+300)
  if(dev&&e.SMS_PROVIDER==='console'){console.log('Local OTP',code);return}
