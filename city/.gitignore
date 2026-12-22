@@ -1,0 +1,9 @@
+node_modules/
+.dev.vars*
+.env*
+!.env.example
+.wrangler/
+dist/
+runtime*.json
+*.log
+*.sqlite*

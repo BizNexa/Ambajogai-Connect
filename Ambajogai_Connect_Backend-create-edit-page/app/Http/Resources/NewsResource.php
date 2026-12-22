@@ -29,6 +29,10 @@ class NewsResource extends JsonResource
                 'is_published' => $this->is_published,
                 'is_draft' => $this->is_draft,
                 'view_count' => $this->view_count,
+                'status' => $this->status,
+                'expires_at' => $this->expires_at,
+                'views_count' => $this->views_count,
+                'is_featured' => $this->is_featured,
                 'created_at' => date('d-m-Y',  strtotime($this->created_at))
         ];
     }

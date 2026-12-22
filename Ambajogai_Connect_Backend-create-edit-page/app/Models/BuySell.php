@@ -9,6 +9,12 @@ class BuySell extends Model
 {
     use HasFactory;
 
+    protected $casts = [
+        'expires_at' => 'datetime',
+        'is_featured' => 'boolean',
+        'views_count' => 'integer',
+    ];
+
     protected $fillable = [
         'name',
         'image',

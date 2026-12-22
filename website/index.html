@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111211">
+  <meta name="description" content="Explore restaurant offers, local listings, properties, events, jobs and news in Ambajogai. Find a current offer or contact someone in your city — no sign-in needed.">
+  <title>Ambajogai Connect | Explore your city</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="index.html" aria-label="Ambajogai Connect home">
+        <img src="assets/mark.svg" alt="" width="38" height="38">
+        <span><strong>AMBAJOGAI</strong><small>CONNECT</small></span>
+      </a>
+      <nav class="header-nav" aria-label="Main navigation">
+        <a href="#categories" aria-current="page">Explore</a>
+        <a href="business.html">Business</a>
+        <a href="offers.html">Offers</a>
+        <a href="jobs.html">Jobs</a>
+        <a href="property.html">Property</a>
+        <a href="news.html">News</a>
+      </nav>
+      <a class="lang-switch" href="mr/index.html" hreflang="mr" lang="mr">मराठी</a>
+      <a class="button gold" href="post.html">Post a listing</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <picture class="hero-media">
+        <img src="assets/gold-hero.jpg" alt="A street in Ambajogai at golden hour, with market stalls beside old basalt-stone architecture." fetchpriority="high" width="1600" height="667">
+      </picture>
+      <div class="shell hero-inner">
+        <p class="eyebrow">Ambajogai, Maharashtra</p>
+        <h1 id="hero-title">Explore <em>Ambajogai.</em></h1>
+        <p>Restaurant offers, homes, local listings, and what&rsquo;s happening around the city &mdash; find it without signing in.</p>
+        <form class="search" role="search" action="search.html" method="get" data-search-form>
+          <label class="sr-only" for="query">Search Ambajogai</label>
+          <input type="search" id="query" name="q" placeholder="Search offers, homes, items&hellip;" maxlength="100" autocomplete="off">
+          <button class="button gold" type="submit">Search</button>
+        </form>
+        <p class="search-note">Search works across offers, businesses, property, jobs, events and more.</p>
+      </div>
+    </section>
+
+    <!-- Category tiles -->
+    <section class="section" id="categories" aria-labelledby="categories-title">
+      <div class="shell">
+        <div class="section-head">
+          <div>
+            <h2 id="categories-title">Browse the city</h2>
+            <p>Seven ways into everything happening in Ambajogai.</p>
+          </div>
+          <a class="section-link" href="categories.html">All categories &rarr;</a>
+        </div>
+        <div class="tiles">
+          <a class="tile" href="food.html">
+            <img src="assets/gold-offers.jpg" alt="" width="506" height="506" loading="lazy">
+            <span class="tile-body"><b>Food &amp; Offers</b><span>Restaurants and current deals</span></span>
+          </a>
+          <a class="tile" href="business.html">
+            <img src="assets/gold-market.jpg" alt="" width="506" height="506" loading="lazy">
+            <span class="tile-body"><b>Business directory</b><span>Shops and services near you</span></span>
+          </a>
+          <a class="tile" href="property.html">
+            <img src="assets/gold-properties.jpg" alt="" width="506" height="506" loading="lazy">
+            <span class="tile-body"><b>Property</b><span>Homes for sale and rent</span></span>
+          </a>
+          <a class="tile" href="jobs.html">
+            <img src="assets/gold-jobs.jpg" alt="" width="506" height="506" loading="lazy">
+            <span class="tile-body"><b>Jobs</b><span>Openings around the city</span></span>
+          </a>
+          <a class="tile" href="news.html">
+            <img src="assets/gold-news.jpg" alt="" width="506" height="506" loading="lazy">
+            <span class="tile-body"><b>News</b><span>What&rsquo;s happening in Ambajogai</span></span>
+          </a>
+          <a class="tile" href="events.html">
+            <img src="assets/gold-events.jpg" alt="" width="506" height="506" loading="lazy">
+            <span class="tile-body"><b>Events</b><span>Gatherings and programmes</span></span>
+          </a>
+          <a class="tile" href="market.html">
+            <img src="assets/gold-market.jpg" alt="" width="506" height="506" loading="lazy">
+            <span class="tile-body"><b>Buy &amp; Sell</b><span>Items from local residents</span></span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Featured content -->
+    <section class="section" aria-labelledby="featured-title" style="padding-top:0">
+      <div class="shell">
+        <div class="section-head">
+          <div>
+            <h2 id="featured-title">Featured in Ambajogai</h2>
+            <p>Approved listings chosen by the Ambajogai Connect team.</p>
+          </div>
+        </div>
+        <div class="cards">
+          <div class="card"><b>Featured business</b>[TO BE PROVIDED] &mdash; real approved listings will appear here once content is onboarded.</div>
+          <div class="card"><b>Current offer</b>[TO BE PROVIDED] &mdash; dated offers from approved businesses.</div>
+          <div class="card"><b>Latest news</b>[TO BE PROVIDED] &mdash; original local articles.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Post a listing CTA -->
+    <section class="strip" aria-labelledby="cta-title">
+      <div class="shell strip-inner">
+        <div>
+          <h2 id="cta-title">Share something with your city</h2>
+          <p>Residents can post goods, homes, jobs and events. Businesses can apply for a directory profile.</p>
+        </div>
+        <a class="button gold" href="post.html">Post a listing</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell">
+      <div class="footer-grid">
+        <div>
+          <h3>Discover</h3>
+          <ul>
+            <li><a href="business.html">Businesses</a></li>
+            <li><a href="food.html">Food</a></li>
+            <li><a href="services.html">Services</a></li>
+            <li><a href="market.html">Buy &amp; Sell</a></li>
+            <li><a href="property.html">Property</a></li>
+            <li><a href="jobs.html">Jobs</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3>City</h3>
+          <ul>
+            <li><a href="news.html">News</a></li>
+            <li><a href="events.html">Events</a></li>
+            <li><a href="offers.html">Offers</a></li>
+            <li><a href="community.html">Community</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3>About</h3>
+          <ul>
+            <li><a href="about.html">About [TO BE PROVIDED]</a></li>
+            <li><a href="contact.html">Contact [TO BE PROVIDED]</a></li>
+            <li><a href="advertise.html">Advertise [TO BE PROVIDED]</a></li>
+            <li><a href="privacy.html">Privacy [TO BE PROVIDED]</a></li>
+            <li><a href="terms.html">Terms [TO BE PROVIDED]</a></li>
+          </ul>
+        </div>
+      </div>
+      <p class="footer-note">Ambajogai Connect &mdash; a community platform for Ambajogai and nearby villages, in English and Marathi. Contact details and organisation information: [TO BE PROVIDED].</p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -18,7 +18,7 @@ export async function loginAPI(email: any, password: any) {
 
 export async function getProfile() {
   const token = await AsyncStorage.getItem("userToken");
-  const response = await fetch(`${API_BASE}/profile`, {
+  const response = await fetch(`${API_BASE}/api/profile`, {
     headers: { Authorization: `Bearer ${token}` },
   });
 

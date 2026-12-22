@@ -2,9 +2,7 @@
 
 namespace Database\Seeders;
 
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
-use Spatie\Permission\Models\Permission;
 use App\Models\User;
 use Spatie\Permission\Models\Role;
 
@@ -15,27 +13,35 @@ class CreateAdminUserSeeder extends Seeder
      */
     public function run(): void
     {
-        $user1 = User::create([
-            'name' => 'Super Admin User',
-            'email' => 'superadmin@test.com',
-            'password' => bcrypt('SuperAdminPassword')
-        ]);
+        $roles = [];
+        foreach (['Super Admin', 'Admin', 'User'] as $name) {
+            $roles[$name] = Role::firstOrCreate(['name' => $name, 'guard_name' => 'web']);
+        }
 
-        $user2 = User::create([
-            'name' => 'Admin User',
-            'email' => 'admin@test.com',
-            'password' => bcrypt('password')
-        ]);
+        $permissions = \Spatie\Permission\Models\Permission::where('guard_name', 'web')->get();
+        $roles['Super Admin']->syncPermissions($permissions);
+        $roles['Admin']->syncPermissions($permissions);
 
-        $role1 = Role::create(['name' => 'Super Admin']);
-        $role2 = Role::create(['name' => 'Admin']);
-        $role3 = Role::create(['name' => 'User']);
+        $email = config('services.initial_admin.email');
+        $password = config('services.initial_admin.password');
+        if (! $email && ! $password) {
+            return;
+        }
+        if (! filter_var($email, FILTER_VALIDATE_EMAIL) || ! $password || strlen($password) < 12) {
+            throw new \InvalidArgumentException(
+                'Set a valid INITIAL_ADMIN_EMAIL and an INITIAL_ADMIN_PASSWORD of at least 12 characters.'
+            );
+        }
 
-        $permissions = Permission::pluck('id','id')->all();
-        $role1->syncPermissions($permissions);
-        $role2->syncPermissions($permissions);
-
-        $user1->assignRole([$role1->id]);
-        $user2->assignRole([$role2->id]);
+        $admin = User::firstOrCreate(
+            ['email' => $email],
+            [
+                'name' => config('services.initial_admin.name', 'Ambajogai Admin'),
+                'password' => $password,
+            ]
+        );
+        if ($admin->wasRecentlyCreated || ! $admin->roles()->exists()) {
+            $admin->assignRole($roles['Super Admin']);
+        }
     }
 }

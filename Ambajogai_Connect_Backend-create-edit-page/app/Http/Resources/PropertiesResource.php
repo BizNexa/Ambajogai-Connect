@@ -26,7 +26,12 @@ class PropertiesResource extends JsonResource
             'landmark' => $this->landmark,
             'contact_no' => $this->contact_no,
             'description' => $this->description,
-            'image' => $this->propertyImage
+            'image' => $this->propertyImage,
+            'slug' => $this->slug,
+            'status' => $this->status,
+            'expires_at' => $this->expires_at,
+            'views_count' => $this->views_count,
+            'is_featured' => $this->is_featured,
         ];
     }
 }

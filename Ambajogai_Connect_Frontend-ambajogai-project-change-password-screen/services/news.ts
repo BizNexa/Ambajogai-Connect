@@ -16,7 +16,7 @@ export async function fetchNews(token: string) {
 
 export async function getNewsDetail(id: string) {
   try {
-    const response = await fetch(`${API_BASE}/api/news/${id}/edit`);
+    const response = await fetch(`${API_BASE}/api/news/${id}`);
     const data = await response.json();
     return data.data as NewsDetailResponse;
   }catch(e) {
@@ -27,7 +27,7 @@ export async function getNewsDetail(id: string) {
 // --- Edit News ---
 export async function editNews(payload: FormData | Record<string, any>, token: string, id: number) {
   try {
-    const response = await axios.put(`${API_BASE}/api/news/${id}/edit`, payload, {
+    const response = await axios.put(`${API_BASE}/api/news/${id}`, payload, {
       headers: {
         "Content-Type": "multipart/form-data",
         Authorization: `Bearer ${token}`,

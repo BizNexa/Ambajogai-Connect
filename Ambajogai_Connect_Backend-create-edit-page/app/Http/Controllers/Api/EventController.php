@@ -9,6 +9,8 @@ use App\Http\Resources\EventResource;
 use App\Http\Requests\Api\EventStoreRequest;
 use App\Http\Requests\Api\EventUpdateRequest;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Gate;
+use App\Support\ContentVisibility;
 
 class EventController extends Controller
 {
@@ -17,10 +19,7 @@ class EventController extends Controller
      */
     public function index()
     {
-        $user_id = auth('api')->user()->id;
-        $event = Event::query();
-        $event = $event->where('user_id', $user_id);
-        $event = $event->latest()->get();
+        $event = ContentVisibility::published(Event::query())->latest()->paginate(20);
 
         return EventResource::collection($event);
     }
@@ -34,6 +33,7 @@ class EventController extends Controller
         $event = new Event();
         $event->type = $request->type;
         $event->user_id = auth('api')->user()->id;
+        $event->status = 'pending';
         $event->title = $request->title;
         $event->slug = Str::slug($event->title);
         $event->description = $request->description;
@@ -63,6 +63,8 @@ class EventController extends Controller
      */
     public function show(Event $event)
     {
+        Gate::authorize('view', $event);
+        $event->increment('views_count');
         return new EventResource($event);
     }
 
@@ -79,8 +81,8 @@ class EventController extends Controller
      */
     public function update(EventUpdateRequest $request, Event $event)
     {
+        Gate::authorize('update', $event);
         $event->type = $request->type;
-        $event->user_id = auth('api')->user()->id;
         $event->title = $request->title;
         $event->slug = Str::slug($event->title);
         $event->description = $request->description;
@@ -109,6 +111,7 @@ class EventController extends Controller
             }
         }
         $event->link = $request->link;
+        ContentVisibility::submitForReview($event);
         $event->save();
 
         return new EventResource($event);
@@ -119,6 +122,7 @@ class EventController extends Controller
      */
     public function destroy(Event $event)
     {
+        Gate::authorize('delete', $event);
         $event->delete();
         $message = 'Event Deleted';
         return response()->json(compact('message'), 204);
@@ -126,8 +130,7 @@ class EventController extends Controller
 
     public function allEvents()
     {
-        $events = Event::query();
-        $events = $events->latest()->get();
+        $events = ContentVisibility::published(Event::query())->latest()->paginate(20);
         return EventResource::collection($events);
     }
 }

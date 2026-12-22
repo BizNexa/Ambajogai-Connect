@@ -8,6 +8,11 @@ use Illuminate\Support\Str;
 class News extends Model
 {
     protected $fillable = ['title','slug','content','media_type', 'media_file', 'media_url', 'approved_at'];
+    protected $casts = [
+        'expires_at' => 'datetime',
+        'is_featured' => 'boolean',
+        'views_count' => 'integer',
+    ];
 
     public function setSlugAttribute($value): void
     {

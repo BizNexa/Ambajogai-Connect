@@ -10,31 +10,22 @@ use App\Http\Requests\Api\NewsStoreRequest;
 use App\Http\Requests\Api\NewsUpdateRequest;
 use App\Models\Tag;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Gate;
+use App\Support\ContentVisibility;
 
 class NewsController extends Controller
 {
     /**
      * Display a listing of the resource.
      */
-    public function index(?string $tag = null)
+    public function index(Request $request)
     {
-
-        $user_id = auth('api')->user()->id;
-        $news = News::query();
-        $news = $news->where('user_id', $user_id);
-         if ($tag == 'latest') {
-             $news = $news->latest()->get();
-         }
-         elseif ($tag !=  null && $tag != '') {
-             $tag = Tag::where('name', $tag)->firstOrFail();
-             $news = $tag->news()->get();
-         }
-         else
-         {
-             $news = $news->get()->sortByDesc('created_at');
-         }
-
-        return NewsResource::collection($news);
+        $news = ContentVisibility::published(News::query())->latest();
+        if ($request->filled('tag')) {
+            $tag = Tag::where('name', $request->input('tag'))->firstOrFail();
+            $news->whereIn('id', $tag->news()->select('news.id'));
+        }
+        return NewsResource::collection($news->paginate(20));
     }
 
     /**
@@ -47,8 +38,9 @@ class NewsController extends Controller
 
         $news = new News();
         $news->title = $request->title;
-        $news->slug = Str::slug($request->title);
+        $news->slug = Str::slug($request->title) . '-' . Str::lower(Str::random(6));
         $news->user_id = $user_id;
+        $news->status = 'pending';
         $news->content = $request->description;
         $news->media_type = $request->media_type;
         $news->location = $request->city;
@@ -85,7 +77,9 @@ class NewsController extends Controller
      */
     public function show(News $news)
     {
+        Gate::authorize('view', $news);
         $news->increment('view_count');
+        $news->increment('views_count');
         return new NewsResource($news);
     }
 
@@ -98,8 +92,9 @@ class NewsController extends Controller
      */
     public function update(NewsUpdateRequest $request, News $news)
     {
+        Gate::authorize('update', $news);
         $news->title = $request->title;
-        $news->user_id = auth('api')->user()->id;
+        $news->slug = Str::slug($request->title) . '-' . Str::lower(Str::random(6));
         $news->content = $request->description;
         $news->media_type = $request->media_type;
         $news->location = $request->city;
@@ -125,7 +120,7 @@ class NewsController extends Controller
         if ($request->media_type == 'link') {
             $news->media_link = $request->media_link;
         }
-        $news->approved_at = $request->approved_at;
+        ContentVisibility::submitForReview($news);
         $news->save();
         return new NewsResource($news);
     }
@@ -135,6 +130,7 @@ class NewsController extends Controller
      */
     public function destroy(News $news): \Illuminate\Http\JsonResponse
     {
+        Gate::authorize('delete', $news);
         $news->delete();
         $message = [
             'message' => 'News successfully deleted.',
@@ -142,11 +138,14 @@ class NewsController extends Controller
         return response()->json($message,  204);
     }
 
-    public function allNews()
+    public function allNews(?string $tag = null)
     {
-        $news = News::query();
-//        $news = $news->where('approved_at', '!=', null);
-        $news = $news->latest()->get();
+        $news = ContentVisibility::published(News::query());
+        if ($tag !== null && $tag !== '') {
+            $tagModel = Tag::where('name', $tag)->firstOrFail();
+            $news->whereIn('id', $tagModel->news()->select('news.id'));
+        }
+        $news = $news->latest()->paginate(20);
         return NewsResource::collection($news);
     }
 }

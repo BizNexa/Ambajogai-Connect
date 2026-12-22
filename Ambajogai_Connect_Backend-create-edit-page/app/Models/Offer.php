@@ -7,6 +7,12 @@ use Illuminate\Support\Str;
 
 class Offer extends Model
 {
+    protected $casts = [
+        'expires_at' => 'datetime',
+        'is_featured' => 'boolean',
+        'views_count' => 'integer',
+    ];
+
     protected $fillable = [
         'discount_name',
         'item_name',

@@ -11,6 +11,8 @@ use App\Http\Requests\Api\OfferUpdateRequest;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Gate;
+use App\Support\ContentVisibility;
 class OfferController extends Controller
 {
     /**
@@ -18,8 +20,7 @@ class OfferController extends Controller
      */
     public function index()
     {
-        $offers = Offer::query();
-        $offers = $offers->where('user_id', auth('api')->user()->id)->get();
+        $offers = ContentVisibility::published(Offer::query())->latest()->paginate(20);
         return OfferResource::collection($offers);
     }
 
@@ -31,6 +32,7 @@ class OfferController extends Controller
         $offer = new Offer();
         $user_id = auth('api')->user()->id;
         $offer->user_id = $user_id;
+        $offer->status = 'pending';
         $offer->discount_name = $request->discount_name;
         $offer->item_name = $request->item_name;
         $offer->setSlugAttribute($request->discount_name);
@@ -62,6 +64,8 @@ class OfferController extends Controller
      */
     public function show(Offer $offer)
     {
+        Gate::authorize('view', $offer);
+        $offer->increment('views_count');
         return new OfferResource($offer);
     }
 
@@ -78,6 +82,7 @@ class OfferController extends Controller
      */
     public function update(Request $request, Offer $offer)
     {
+        Gate::authorize('update', $offer);
         $request->validate([
             'discount_name' => 'required',
             'item_name' => 'required',
@@ -116,6 +121,7 @@ class OfferController extends Controller
         $offer->contact_no = $request->contact_no;
         $offer->offer_status = $request->offer_status;
         $offer->discount = $request->discount;
+        ContentVisibility::submitForReview($offer);
         $offer->save();
 
         return new OfferResource($offer);
@@ -126,6 +132,7 @@ class OfferController extends Controller
      */
     public function destroy(Offer $offer)
     {
+        Gate::authorize('delete', $offer);
         $offer->delete();
         $message = 'Offer deleted successfully';
         return response()->json($message, 204);
@@ -133,8 +140,7 @@ class OfferController extends Controller
 
     public function allOffers()
     {
-        $offers = Offer::query();
-        $offers = $offers->latest()->get();
+        $offers = ContentVisibility::published(Offer::query())->latest()->paginate(20);
         return OfferResource::collection($offers);
     }
 }

@@ -1,0 +1,38 @@
+{
+  "name": "ambajogai-local",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "MODE": "local",
+    "SMS_PROVIDER": "console"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "city-local",
+      "database_id": "00000000-0000-4000-8000-000000000001"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "city-local-media"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false
+    }
+  }
+}

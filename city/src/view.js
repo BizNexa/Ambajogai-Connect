@@ -1,0 +1,360 @@
+import { rows } from './auth.js'
+import { modules, dateValue, catalogKinds } from './domain.js'
+
+const h = v => String(v ?? '').replace(/[<>&"']/g, x => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[x]))
+const input = (key, value = '', type = 'text', extra = '') => `<input name="${key}" type="${type}" value="${h(value)}" ${extra}>`
+const hidden = (k, v) => input(k, v, 'hidden')
+const opt = (k, v, cur) => `<option value="${h(k)}" ${String(cur) === String(k) ? 'selected' : ''}>${h(v)}</option>`
+const list = (k, items, current, empty = '', required = false) => `<select name="${k}" ${required ? 'required' : ''}>${opt('', empty, current)}${items.map(([value, label]) => opt(value, label, current)).join('')}</select>`
+const btn = (caption, k = '', v = '', cls = '') => `<button ${cls ? `class="${cls}" ` : ''}${k ? `name="${k}" value="${h(v)}"` : ''}>${h(caption)}</button>`
+const field = (label, control) => `<label>${h(label)}${control}</label>`
+const form = (action, body, extra = '') => `<form method="post" action="${action}" ${extra}>${body}</form>`
+const link = (url, caption, cl = '') => `<a href="${h(url)}"${cl ? ` class="${cl}"` : ''}>${h(caption)}</a>`
+const optionPairs = arr => arr.map(x => [x, x])
+
+const ICON_PATHS = {
+  business: 'M3 10l2-7h14l2 7M4 12v9h16v-9M2 10q2 5 5 0 3 5 5 0 3 5 5 0 3 5 5 0M9 21v-5h6v5',
+  food: 'M3 3v6q0 3 4 3t4-3V3M7 3v18M20 3q-5 3-5 11h5M20 3v18',
+  market: 'M4 7h16l1 14H3zM8 9V6a4 4 0 0 1 8 0v3',
+  property: 'M2 11l10-8 10 8M5 9v12h5v-7h4v7h5V9',
+  jobs: 'M3 7h18v14H3zM8 7V3h8v4M3 12q9 5 18 0M12 13v4',
+  services: 'M14 3a6 6 0 0 0-6 8L2 17l5 5 6-6a6 6 0 0 0 8-7l-4 4-5-5 4-4z',
+  news: 'M7 3h14v15q0 3-3 3H5q-3 0-3-3V8h5M7 3v15q0 3-2 3M11 7h6v4h-6zM11 15h6',
+  events: 'M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 14h1m3 0h1m3 0h1m-9 3h1',
+  education: 'M2 9l10-5 10 5-10 5zM6 12v5q6 5 12 0v-5M22 9v8',
+  healthcare: 'M9 3h6v6h6v6h-6v6H9v-6H3V9h6z',
+  travel: 'M5 4q7-3 14 0l2 12v3H3v-3zM5 6h14M4 13h16M6 16h1m10 0h1M6 19v2m12-2v2',
+  community: 'M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 21v-2q0-5 7-5t7 5v2M17 4q6 4 0 8M19 15q3 1 3 6',
+  offers: 'M2 12L12 2h9v9L11 22zM15 7h1',
+  ads: 'M3 9v6h5l12 5V4L8 9zM8 9v6M6 15l2 6h3l-2-6',
+  search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zm5-1.5L21 21',
+  shield: 'M12 2l8 4v6c0 5-3.4 9.5-8 10-4.6-.5-8-5-8-10V6l8-4zm-3 10l2 2 4-4',
+  check: 'M5 12l5 5L20 7',
+  globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20',
+  eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
+  flag: 'M5 21V4h11l-2 4 2 4H5',
+  share: 'M4 12v8h16v-8M12 3v12M8 7l4-4 4 4',
+  phone: 'M6.6 10.8a15.3 15.3 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .57 3.6 1 1 0 0 1-.25 1l-2.22 2.2z',
+  alert: 'M12 3L2 20h20L12 3zm0 6v5m0 3h.01',
+  spark: 'M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z',
+  clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5v5l3 3',
+}
+
+const MODULE_IMAGES = {
+  business: '/assets/gold-business.jpg',
+  food: '/assets/gold-offers.jpg',
+  market: '/assets/gold-market.jpg',
+  property: '/assets/gold-properties.jpg',
+  jobs: '/assets/gold-jobs.jpg',
+  services: '/assets/gold-business.jpg',
+  news: '/assets/gold-news.jpg',
+  events: '/assets/gold-events.jpg',
+  education: '/assets/gold-jobs.jpg',
+  healthcare: '/assets/gold-business.jpg',
+  travel: '/city.jpg',
+  community: '/assets/gold-events.jpg',
+  offers: '/assets/gold-deals.jpg',
+  ads: '/assets/gold-deals.jpg',
+}
+
+const svgIcon = (name, size = 20, cls = '') =>
+  `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${cls ? ` class="${cls}"` : ''}><path d="${ICON_PATHS[name] || ICON_PATHS.spark}"/></svg>`
+
+function catalogView(c, items = []) {
+  if (!Array.isArray(items) || !items.length) return ''
+  const { t, mr, money } = c
+  return `<section aria-label="${t('Products and services|उत्पादने आणि सेवा')}" class="catalog"><h2>${t('Products and services|उत्पादने आणि सेवा')}</h2><div class="catalog-grid">${items.map(x => `<article class="catalog-card"><small>${t(catalogKinds[x.kind])}</small><h3>${h(mr && x.nameMr || x.name)}</h3>${x.price == null ? '' : `<strong>${money(x.price)}</strong>`}${x.description || x.descriptionMr ? `<p>${h(mr && x.descriptionMr || x.description)}</p>` : ''}</article>`).join('')}</div></section>`
+}
+
+const stages = {
+  pending: 'Pending|प्रलंबित',
+  draft: 'Draft|मसुदा',
+  review: 'Under review|तपासणी',
+  approved: 'Approved|मंजूर',
+  published: 'Published|प्रकाशित',
+  rejected: 'Rejected|नामंजूर',
+  changes: 'Changes requested|बदल आवश्यक',
+  withdrawn: 'Withdrawn|मागे घेतले',
+  inactive: 'Inactive|निष्क्रिय',
+  expired: 'Expired|मुदत संपली',
+  sold: 'Sold|विकले',
+  suspended: 'Suspended|निलंबित',
+}
+
+const stageBadgeClass = s => ({
+  published: 'badge-verified',
+  approved: 'badge-verified',
+  pending: 'badge-pending',
+  review: 'badge-pending',
+  changes: 'badge-warn',
+  rejected: 'badge-danger',
+  suspended: 'badge-danger',
+}[s] || '')
+
+const actions = {
+  review: 'Start review|तपासणी सुरू करा',
+  approved: 'Approve|मंजूर करा',
+  published: 'Publish|प्रकाशित करा',
+  changes: 'Request changes|बदल सुचवा',
+  rejected: 'Reject|नाकारा',
+  withdrawn: 'Withdraw|मागे घ्या',
+  inactive: 'Deactivate|निष्क्रिय करा',
+  sold: 'Mark sold|विकले',
+  suspended: 'Suspend|निलंबित करा',
+  pending: 'Reopen|पुन्हा उघडा',
+}
+
+function context(e, url, u, lang) {
+  const mr = lang === 'mr'
+  const L = '/' + lang
+  const t = str => str?.split('|')[mr ? 1 : 0] || str?.split('|')[0] || ''
+  const q = Object.fromEntries(url.searchParams)
+  const mod = k => t(modules[k])
+  const name = p => (mr && JSON.parse(p.details).titleMr) || p.title
+  const places = async () => (await rows(e, "SELECT * FROM locations WHERE kind IN ('city','village','locality') ORDER BY id LIMIT 300")).map(x => [x.id, x[lang]])
+  const cats = async m => (await rows(e, 'SELECT c.*,p.en parenten,p.mr parentmr FROM categories c LEFT JOIN categories p ON p.id=c.parent WHERE c.module=? AND c.active=1 AND (c.parent IS NULL OR (p.active=1 AND p.module=c.module)) ORDER BY coalesce(p.rank,c.rank),coalesce(c.parent,c.id),c.parent IS NOT NULL,c.rank,c.id LIMIT 300', m)).map(x => [x.id, (x.parent ? x['parent' + lang] + ' / ' : '') + x[lang]])
+  const href = p => `${L}/${p.module}/${encodeURIComponent(p.slug)}`
+  const money = n => n == null ? '' : '₹' + Number(n).toLocaleString('en-IN')
+  const nav = Object.keys(modules)
+  const topNavItems = [
+    ['offers', 'Offers|ऑफर'],
+    ['food', 'Food|खाद्यपदार्थ'],
+    ['property', 'Property|मालमत्ता'],
+    ['market', 'Buy & sell|खरेदी विक्री'],
+    ['jobs', 'Jobs|नोकरी'],
+    ['business', 'Businesses|व्यवसाय'],
+    ['news', 'News|बातम्या'],
+  ]
+
+  const search = `<form class="search" role="search" action="${L}/search">${svgIcon('search', 18, 'search-icon')}${input('q', q.q, 'search', `placeholder="${t('Search offers, homes, items, jobs…|ऑफर, घरे, वस्तू, नोकऱ्या शोधा…')}" aria-label="${t('Search|शोध')}" list="ideas" autocomplete="off" maxlength="75"`)}<datalist id="ideas"></datalist>${btn(t('Search|शोधा'))}</form>`
+
+  const footer = {
+    about: 'About|आमच्याबद्दल',
+    contact: 'Contact|संपर्क',
+    advertise: 'Advertise with us|जाहिरात द्या',
+    privacy: 'Privacy|गोपनीयता',
+    terms: 'Terms|अटी',
+    guidelines: 'Posting guidelines|नियम',
+    disclaimer: 'Disclaimer|सूचना',
+    report: 'Report a listing|तक्रार करा',
+  }
+
+  const postLink = link(L + '/post', '＋ ' + t('Post an ad|जाहिरात द्या'), 'cta btn-sm')
+  const accountLink = link(L + (u ? '/account' : '/login'), u ? t('My account|माझे खाते') : t('Sign in|लॉग इन'), 'header-link')
+  const staffLinks = u?.staff
+    ? (u.can('manage') ? link(L + '/admin?tab=analytics', t('Admin dashboard|प्रशासन डॅशबोर्ड')) : '') +
+      link(L + '/admin', t('Review queue|तपासणी यादी'))
+    : ''
+
+  const currentSeg = url.pathname.split('/')[2] || ''
+  const sideLinks =
+    `<a href="${L}"${url.pathname === L ? ' class="current"' : ''}>${t('Home|मुख्यपृष्ठ')}</a>` +
+    link(L + '/search', t('Explore all listings|सर्व जाहिराती पहा'), currentSeg === 'search' ? 'current' : '') +
+    nav.map(k => link(L + '/' + k, mod(k), currentSeg === k ? 'current' : '')).join('')
+
+  function layout(title, body, meta = {}) {
+    const origin = e.MODE === 'production' ? 'https://ambajogai.com' : url.origin
+    const canonical = origin + url.pathname + (Number(q.page) > 1 ? '?page=' + Number(q.page) : '')
+    const other = (mr ? '/en' : '/mr') + url.pathname.slice(3)
+    const desc = h(meta.desc || title + ' · ' + t('Local directory, offers, real estate, buy & sell, jobs and city updates in Ambajogai.|अंबाजोगाईतील व्यवसाय, ऑफर, मालमत्ता, खरेदी-विक्री, नोकऱ्या आणि बातम्या.'))
+    const pageTitle = h(title) + ' · Ambajogai.com'
+    const ogImg = meta.image ? origin + meta.image : origin + '/city.jpg'
+    const enAlt = origin + '/en' + url.pathname.slice(3)
+    const mrAlt = origin + '/mr' + url.pathname.slice(3)
+    const isHome = !!meta.home
+
+    return new Response(`<!doctype html>
+<html lang="${lang}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0c0c0b">
+  <title>${pageTitle}</title>
+  <meta name="description" content="${desc}">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="canonical" href="${h(canonical)}">
+  <link rel="alternate" hreflang="en" href="${h(enAlt)}">
+  <link rel="alternate" hreflang="mr" href="${h(mrAlt)}">
+  <link rel="alternate" hreflang="x-default" href="${h(enAlt)}">
+  <meta property="og:site_name" content="Ambajogai.com">
+  <meta property="og:type" content="${meta.ogType || 'website'}">
+  <meta property="og:title" content="${pageTitle}">
+  <meta property="og:description" content="${desc}">
+  <meta property="og:url" content="${h(canonical)}">
+  <meta property="og:image" content="${h(ogImg)}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="${pageTitle}">
+  <meta name="twitter:description" content="${desc}">
+  <meta name="twitter:image" content="${h(ogImg)}">
+  ${e.SEARCH_CONSOLE ? `<meta name="google-site-verification" content="${h(e.SEARCH_CONSOLE)}">` : ''}
+  ${meta.json ? `<script type="application/ld+json">${JSON.stringify(meta.json).replaceAll('<', '\\u003c')}</script>` : ''}
+  <link href="/city.css" rel="stylesheet">
+  <script src="/client.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">${t('Skip to content|मुख्य मजकुरावर जा')}</a>
+  <header class="site-header">
+    <div class="wrap header-bar">
+      <a class="brand" href="${L}" aria-label="${t('Ambajogai.com home|अंबाजोगाई डॉट कॉम मुख्यपृष्ठ')}">
+        <img class="brand-mark" src="/assets/mark.svg" alt="" width="38" height="38">
+        <span class="brand-text"><strong>AMBAJOGAI</strong><small>${t('CITY ECOSYSTEM|आपलं शहर')}</small></span>
+      </a>
+      <nav class="primary-nav" aria-label="${t('Main navigation|मुख्य नेव्हिगेशन')}">
+        ${topNavItems.map(([k, label]) => link(L + '/' + k, t(label), currentSeg === k ? 'current' : '')).join('')}
+        <button class="menu-toggle" type="button" data-menu-toggle aria-controls="site-drawer" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          <span>${t('More|अधिक')}</span>
+        </button>
+      </nav>
+      <div class="header-tools">
+        ${link(other + url.search, mr ? 'English' : 'मराठी', 'lang-pill')}
+        ${u?.can('manage') ? link(L + '/admin?tab=analytics', t('Admin dashboard|प्रशासन डॅशबोर्ड'), 'header-link') : ''}
+        ${accountLink}
+        ${postLink}
+        <button class="menu-toggle menu-toggle-desktop" type="button" data-menu-toggle aria-controls="site-drawer" aria-expanded="false" aria-label="${t('Open menu|मेनू उघडा')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          <span>${t('Menu|मेनू')}</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="drawer-layer" id="drawer-layer" hidden>
+    <button class="drawer-scrim" type="button" data-menu-close aria-label="${t('Close menu|मेनू बंद करा')}"></button>
+    <aside class="site-drawer" id="site-drawer" role="dialog" aria-modal="true" aria-label="${t('Site menu|वेबसाइट मेनू')}">
+      <div class="drawer-heading">
+        <strong>${t('Explore Ambajogai|अंबाजोगाई शोधा')}</strong>
+        <button class="drawer-close" type="button" data-menu-close aria-label="${t('Close menu|मेनू बंद करा')}">×</button>
+      </div>
+      <div class="drawer-actions">
+        ${link(L + '/post', '＋ ' + t('Post an ad|जाहिरात द्या'), 'cta')}
+        ${link(L + (u ? '/account' : '/login'), u ? t('My account|माझे खाते') : t('Sign in|लॉग इन'))}
+        ${staffLinks}
+      </div>
+      <nav aria-label="${t('Sections|विभाग')}">${sideLinks}</nav>
+      <div class="drawer-footer">
+        ${link(other + url.search, mr ? 'English' : 'मराठी')}
+        ${link(L + '/contact', t(footer.contact))}
+      </div>
+    </aside>
+  </div>
+
+  <main id="main" class="${isHome ? 'home-main' : 'wrap inner-main'}">
+    ${isHome ? '' : `<div class="trail"><div class="trail-path">${link(L, t('Home|मुख्यपृष्ठ'))} <span aria-hidden="true">/</span> <span>${h(title)}</span></div>${search}</div>`}
+    ${body}
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="${L}">
+            <img class="brand-mark" src="/assets/mark.svg" alt="" width="38" height="38">
+            <span class="brand-text"><strong>AMBAJOGAI</strong><small>.COM</small></span>
+          </a>
+          <p>${t('The trusted local city ecosystem for Ambajogai and nearby villages — offers, real estate, buy & sell, jobs, businesses and civic updates in English and Marathi.|अंबाजोगाई व आसपासच्या गावांसाठी विश्वासार्ह स्थानिक व्यासपीठ — ऑफर, मालमत्ता, खरेदी-विक्री, नोकऱ्या, व्यवसाय आणि शहरातील घडामोडी.')}</p>
+        </div>
+        <div class="footer-col">
+          <h3>${t('Marketplace|बाजार व सेवा')}</h3>
+          <ul>
+            ${['offers', 'food', 'property', 'market', 'jobs', 'business'].map(k => `<li>${link(L + '/' + k, mod(k))}</li>`).join('')}
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h3>${t('City & Community|शहर व समुदाय')}</h3>
+          <ul>
+            ${['services', 'news', 'events', 'education', 'healthcare', 'travel', 'community', 'ads'].map(k => `<li>${link(L + '/' + k, mod(k))}</li>`).join('')}
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h3>${t('Trust & Safety|विश्वास व नियम')}</h3>
+          <ul>
+            ${Object.entries(footer).map(([k, v]) => `<li>${link(L + '/' + k, t(v))}</li>`).join('')}
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© ${new Date().getFullYear()} Ambajogai.com · ${t('Beed District, Maharashtra|बीड जिल्हा, महाराष्ट्र')}</span>
+        <span>${link(other + url.search, mr ? 'Read in English' : 'मराठी मध्ये वाचा')}</span>
+      </div>
+    </div>
+  </footer>
+
+  <nav class="mobile-bottom-nav" aria-label="${t('Quick navigation|जलद नेव्हिगेशन')}">
+    <a href="${L}"${isHome ? ' class="current"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5M5 9v12h14V9M9 21v-7h6v7"/></svg>${t('Home|मुख्यपृष्ठ')}</a>
+    <a href="${L}/search"${currentSeg === 'search' ? ' class="current"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>${t('Explore|शोधा')}</a>
+    <a class="mobile-post" href="${L}/post"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>${t('Post|जाहिरात')}</a>
+    <a href="${L}${u ? '/account' : '/login'}"${['account', 'login'].includes(currentSeg) ? ' class="current"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2z"/></svg>${t('Account|खाते')}</a>
+    <button type="button" data-menu-toggle aria-controls="site-drawer" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>${t('More|अधिक')}</button>
+  </nav>
+</body>
+</html>`, {
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        ...(!meta.public || e.MODE !== 'production' ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
+      },
+    })
+  }
+
+  function cards(items) {
+    if (!items.length) {
+      return `<div class="empty">
+        <h3>${t('No matching listings yet|अद्याप जुळणाऱ्या जाहिराती नाहीत')}</h3>
+        <p>${t('Try a different filter or area — or be the first to publish a reviewed listing for Ambajogai.|दुसरा परिसर किंवा शब्द वापरून पहा — किंवा अंबाजोगाईसाठी पहिली तपासलेली जाहिरात द्या.')}</p>
+        <div class="empty-actions">
+          ${link(L, t('Explore categories|विभाग पहा'), 'btn btn-ghost btn-sm')}
+          ${link(L + '/post', '＋ ' + t('Post an ad|जाहिरात द्या'), 'btn btn-sm')}
+        </div>
+      </div>`
+    }
+    return `<div class="grid">${items.map(p => {
+      const d = JSON.parse(p.details)
+      const img = d.images?.[0]
+      const parent = (mr && p.parentTitleMr) || p.parentTitle
+      const isAd = p.module === 'ads'
+      const priceText = money(p.price)
+      const expiry = p.ends ? dateValue(p.ends).replace('T', ' ') + ' IST' : ''
+      const excerpt = (mr && d.bodyMr || p.body || '').slice(0, 115)
+      return `<article class="card">
+        <a class="card-main" href="${href(p)}">
+          <div class="card-media">
+            ${img
+              ? `<img src="/media/${img}/small" alt="" loading="lazy" decoding="async">`
+              : `<div class="card-media-placeholder">${svgIcon(p.module, 30)}<span>${h(mod(p.module))}</span></div>`}
+            <div class="card-overlay-badges">
+              <span class="badge ${isAd ? 'badge-sponsored' : 'badge-module'}">${h(isAd ? t('Sponsored · Ad|प्रायोजित · जाहिरात') : mod(p.module))}</span>
+              ${p.verified ? `<span class="badge badge-verified">${svgIcon('check', 12)} ${t('Verified|पडताळणी')}</span>` : ''}
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="card-meta">${h(mr ? p.areamr : p.area)}${p.cat ? ' · ' + h(mr ? p.catmr : p.cat) : ''}</div>
+            <h3>${h(name(p))}</h3>
+            ${parent ? `<div class="card-parent">${h(parent)}</div>` : ''}
+            <p class="card-excerpt">${h(excerpt)}</p>
+            ${(priceText || expiry) ? `<div class="card-foot">
+              ${priceText ? `<span class="card-price">${priceText}</span>` : '<span></span>'}
+              ${expiry ? `<span class="card-expiry">${t('Ends|शेवट')}: ${h(expiry.slice(0, 10))}</span>` : ''}
+            </div>` : ''}
+          </div>
+        </a>
+        ${d.contact ? `<div class="card-actions">
+          <a href="${h('tel:+91' + d.contact)}">${svgIcon('phone', 15)} ${t('Call|फोन करा')}</a>
+          ${d.whatsapp ? `<a class="card-wa" href="${h('https://wa.me/91' + d.whatsapp)}" rel="noopener noreferrer">WhatsApp</a>` : ''}
+        </div>` : ''}
+      </article>`
+    }).join('')}</div>`
+  }
+
+  const page = Math.max(1, Math.min(10000, parseInt(q.page) || 1))
+  const pager = more => (page > 1 || more)
+    ? `<nav class="pager" aria-label="${t('Pagination|पृष्ठे')}">${page > 1 ? link('?' + new URLSearchParams({ ...q, page: page - 1 }), t('← Previous|← मागील')) : ''}${more ? link('?' + new URLSearchParams({ ...q, page: page + 1 }), t('Next →|पुढील →')) : ''}</nav>`
+    : ''
+
+  return { e, url, u, lang, mr, L, t, q, mod, name, places, cats, href, money, nav, footer, search, layout, cards, page, pager }
+}
+
+export {
+  context, h, input, hidden, opt, list, btn, field, form, link, optionPairs,
+  stages, stageBadgeClass, actions, catalogView, svgIcon, MODULE_IMAGES,
+}

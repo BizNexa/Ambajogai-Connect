@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111211">
+  <meta name="description" content="Explore restaurant offers, local listings, properties, events, jobs and news in Ambajogai.">
+  <title>Ambajogai Connect | Explore your city</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="#explore" aria-label="Ambajogai Connect home">
+        <span class="brand-mark" data-icon="brand"></span>
+        <span><strong>AMBAJOGAI</strong><small>CONNECT</small></span>
+      </a>
+      <nav class="header-nav" aria-label="Main navigation">
+        <a href="#explore" data-nav="explore">Explore</a>
+        <a href="#saved" data-nav="saved"><span data-icon="bookmark"></span> Saved <span id="saved-total" class="nav-count" hidden></span></a>
+        <a href="#dashboard" data-nav="dashboard"><span data-icon="dashboard"></span> Dashboard</a>
+      </nav>
+      <button class="button gold header-post" type="button" data-create><span data-icon="plus"></span><span>Post a listing</span></button>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <div id="explore-screen">
+      <section class="hero" aria-labelledby="hero-title">
+        <picture class="hero-media"><img src="assets/gold-hero.jpg" alt="" fetchpriority="high" width="1600" height="667"></picture>
+        <div class="shell hero-inner">
+          <div class="hero-copy">
+            <div class="location"><span data-icon="pin"></span> AMBAJOGAI, MAHARASHTRA</div>
+            <h1 id="hero-title">Explore <em>Ambajogai.</em></h1>
+            <p>Restaurant offers, homes, local listings, and what’s happening around the city.</p>
+          </div>
+          <form id="city-search" class="search" role="search">
+            <label class="search-field"><span data-icon="search"></span><span class="sr-only">Search Ambajogai</span><input type="search" id="query" placeholder="Search offers, homes, items…" maxlength="100" autocomplete="off"></label>
+            <button class="button gold" type="submit">Search</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="directory shell" id="directory" aria-label="Explore city listings">
+        <nav id="category-bar" class="category-bar" aria-label="Listing categories"></nav>
+        <div class="listing-heading">
+          <h2 id="list-title" tabindex="-1">Featured in Ambajogai</h2>
+          <div class="listing-actions">
+            <span id="result-count" role="status" aria-live="polite"></span>
+            <label class="sort"><span class="sr-only">Sort listings</span><select id="sort"><option value="featured">Featured first</option><option value="newest">Newest first</option></select><span data-icon="chevron"></span></label>
+          </div>
+        </div>
+        <div class="active-search" id="active-search" hidden><span id="active-query"></span><button class="text-button" id="clear-search" type="button">Clear search <span data-icon="close"></span></button></div>
+        <div id="listing-grid" class="listing-grid"></div>
+        <div id="empty-state" class="empty" hidden><span data-icon="search"></span><h3 id="empty-title">No matching listings</h3><p id="empty-description"></p><button id="reset-feed" class="button outline" type="button">Explore all listings</button></div>
+        <button id="show-more" type="button" class="button outline show-more" hidden>Show more listings <span data-icon="plus"></span></button>
+      </section>
+    </div>
+
+    <section id="dashboard-screen" class="dashboard shell" aria-labelledby="dashboard-title" hidden>
+      <div class="dashboard-heading">
+        <div><h1 id="dashboard-title" tabindex="-1">My dashboard</h1><p>Manage your drafts and saved listings.</p></div>
+        <button class="button gold" type="button" data-create><span data-icon="plus"></span> New listing</button>
+      </div>
+      <div class="dashboard-stats">
+        <a class="stat" href="#saved"><span data-icon="bookmark"></span><span>Saved listings</span><strong id="dashboard-saved">0</strong></a>
+        <div class="stat"><span data-icon="edit"></span><span>Local drafts</span><strong id="dashboard-drafts">0</strong></div>
+      </div>
+      <section class="draft-panel" aria-labelledby="draft-title">
+        <div class="draft-panel-heading"><h2 id="draft-title">My drafts</h2><span>Stored in this browser</span></div>
+        <div id="drafts"></div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="#explore" aria-label="Ambajogai Connect home"><span class="brand-mark" data-icon="brand"></span><span><strong>AMBAJOGAI</strong><small>CONNECT</small></span></a>
+      <div>Ambajogai, Maharashtra</div>
+      <span class="preview-note">Design preview · Sample listings</span>
+    </div>
+  </footer>
+
+  <dialog id="listing-dialog" class="dialog" aria-labelledby="detail-title">
+    <button class="icon-button modal-close" type="button" data-close aria-label="Close listing details"><span data-icon="close"></span></button>
+    <div id="listing-detail"></div>
+  </dialog>
+  <dialog id="draft-dialog" class="dialog draft-dialog" aria-labelledby="form-title">
+    <button class="icon-button modal-close" type="button" data-close aria-label="Close listing form"><span data-icon="close"></span></button>
+    <h2 id="form-title">Post a listing</h2>
+    <p>Save a draft on this device.</p>
+    <form id="draft-form">
+      <label>Category<select name="category" id="draft-category" required></select></label>
+      <label>Title<input name="title" placeholder="e.g. Two-bedroom flat near the bus stand" minlength="5" maxlength="90" required></label>
+      <div class="form-row">
+        <label>Area<input name="area" placeholder="e.g. City centre" maxlength="65" required></label>
+        <label>Price or offer <span class="optional">(optional)</span><input name="value" placeholder="e.g. ₹8,000 or 20% off" maxlength="40"></label>
+      </div>
+      <label>Description<textarea name="description" rows="4" placeholder="Include the details someone would need before getting in touch." minlength="15" maxlength="1200" required></textarea></label>
+      <p id="draft-error" class="form-error" role="alert" hidden></p>
+      <div class="form-actions"><button type="button" class="button outline" data-close>Cancel</button><button type="submit" class="button gold">Save draft</button></div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" class="dialog confirm-dialog" aria-labelledby="delete-title">
+    <h2 id="delete-title">Delete this draft?</h2>
+    <p id="delete-description"></p>
+    <div class="form-actions"><button type="button" class="button outline" data-close>Keep draft</button><button type="button" class="button gold" id="delete-confirm">Delete draft</button></div>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

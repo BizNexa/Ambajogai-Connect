@@ -28,6 +28,10 @@ class EventResource extends JsonResource
             "city" => $this->city,
             "image" => $this->image,
             "link" => $this->link,
+            "status" => $this->status,
+            "expires_at" => $this->expires_at,
+            "views_count" => $this->views_count,
+            "is_featured" => $this->is_featured,
         ];
     }
 }

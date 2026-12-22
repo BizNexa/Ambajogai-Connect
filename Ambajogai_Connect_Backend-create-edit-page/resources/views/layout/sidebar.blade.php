@@ -15,6 +15,13 @@
                     </span>
                 </a>
             </li>
+            <li class="m-menu__item @if(request()->is('moderation')) m-menu__item--active @endif" aria-haspopup="true">
+                <a href="{{ route('moderation.index') }}" class="m-menu__link">
+                    <span class="m-menu__item-here"></span>
+                    <i class="m-menu__link-icon flaticon-edit"></i>
+                    <span class="m-menu__link-text">Moderation</span>
+                </a>
+            </li>
             <li class="m-menu__item @if(request()->is('news')) m-menu__item--active @endif" aria-haspopup="true">
                 <a href="{{ route('news.index') }}" class="m-menu__link ">
                     <span class="m-menu__item-here"></span>

@@ -8,7 +8,8 @@ use App\Http\Requests\Api\JobUpdateRequest;
 use App\Http\Resources\JobResource;
 use App\Models\Job;
 use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use App\Support\ContentVisibility;
 
 class JobController extends Controller
 {
@@ -17,10 +18,7 @@ class JobController extends Controller
      */
     public function index()
     {
-        $user_id = Auth::guard('api')->user()->id;
-        $result = Job::query();
-        $result = $result->where('user_id', $user_id);
-        $result = $result->get();
+        $result = ContentVisibility::published(Job::query())->latest()->paginate(20);
 
         return new JobResource($result);
     }
@@ -46,8 +44,10 @@ class JobController extends Controller
         }
         $job->job_type = $request->input('job_type');
         $job->user_id = $user_id;
+        $job->status = 'pending';
         $job->category = $request->input('category');
         $job->job_designation = $request->input('job_designation');
+        $job->slug = Str::slug($job->job_designation);
         $job->job_description = $request->input('job_description');
         $job->job_contact_no = $request->input('job_contact_no');
         $job->job_address = $request->input('job_address');
@@ -62,6 +62,8 @@ class JobController extends Controller
      */
     public function show(Job $job)
     {
+        Gate::authorize('view', $job);
+        $job->increment('views_count');
         return new JobResource($job);
     }
 
@@ -70,6 +72,7 @@ class JobController extends Controller
      */
     public function update(JobUpdateRequest $request, Job $job)
     {
+        Gate::authorize('update', $job);
         if ($request->image) {
             $base64Image = $request->input('image');
             list($type, $data) = explode(';', $base64Image);
@@ -85,10 +88,12 @@ class JobController extends Controller
         $job->job_type = $request->input('job_type');
         $job->category = $request->input('category');
         $job->job_designation = $request->input('job_designation');
+        $job->slug = Str::slug($job->job_designation);
         $job->job_description = $request->input('job_description');
         $job->job_contact_no = $request->input('job_contact_no');
         $job->job_address = $request->input('job_address');
         $job->salary = $request->input('salary');
+        ContentVisibility::submitForReview($job);
         $job->save();
 
         return new JobResource($job);
@@ -99,6 +104,7 @@ class JobController extends Controller
      */
     public function destroy(Job $job)
     {
+        Gate::authorize('delete', $job);
         $job->delete();
         $message = "Job has been deleted";
 
@@ -107,9 +113,7 @@ class JobController extends Controller
 
     public function allJobs()
     {
-        $result = Job::query();
-        $result= $result->latest();
-        $result = $result->get();
+        $result = ContentVisibility::published(Job::query())->latest()->paginate(20);
         return new JobResource($result);
     }
 }

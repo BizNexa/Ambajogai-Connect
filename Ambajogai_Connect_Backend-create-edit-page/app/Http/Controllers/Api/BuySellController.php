@@ -9,6 +9,8 @@ use App\Models\Properties;
 use Illuminate\Http\Request;
 use App\Http\Resources\BuySellResource;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Gate;
+use App\Support\ContentVisibility;
 
 class BuySellController extends Controller
 {
@@ -17,8 +19,7 @@ class BuySellController extends Controller
      */
     public function index()
     {
-        $user_id = auth('api')->user()->id;
-        $properties = BuySell::where('user_id', $user_id)->get();
+        $properties = ContentVisibility::published(BuySell::query())->latest()->paginate(20);
 
         return BuySellResource::collection($properties);
     }
@@ -30,7 +31,9 @@ class BuySellController extends Controller
         $buySell = new BuySell();
         $user_id = auth('api')->user()->id;
         $buySell->user_id = $user_id;
+        $buySell->status = 'pending';
         $buySell->name = $request->name;
+        $buySell->slug = Str::slug($buySell->name);
         $buySell->description = $request->description;
         $buySell->category = $request->category;
         $buySell->condition = $request->condition;
@@ -66,7 +69,9 @@ class BuySellController extends Controller
      */
     public function show($id)
     {
-        $buySell = BuySell::where('id', $id)->first();
+        $buySell = BuySell::findOrFail($id);
+        Gate::authorize('view', $buySell);
+        $buySell->increment('views_count');
         return new BuySellResource($buySell);
     }
 
@@ -84,8 +89,10 @@ class BuySellController extends Controller
      */
     public function update(Request $request, $id)
     {
-        $buySell = BuySell::where('id', $id)->first();
+        $buySell = BuySell::findOrFail($id);
+        Gate::authorize('update', $buySell);
         $buySell->name = $request->name;
+        $buySell->slug = Str::slug($buySell->name);
         $buySell->description = $request->description;
         $buySell->category = $request->category;
         $buySell->condition = $request->condition;
@@ -93,6 +100,7 @@ class BuySellController extends Controller
         $buySell->city = $request->city;
         $buySell->state = $request->state;
         $buySell->contact_no = $request->contact_no;
+        ContentVisibility::submitForReview($buySell);
         $buySell->save();
 
         if ($request->image) {
@@ -129,7 +137,8 @@ class BuySellController extends Controller
      */
     public function destroy($id)
     {
-        $buySell = BuySell::where('id', $id)->first();
+        $buySell = BuySell::findOrFail($id);
+        Gate::authorize('delete', $buySell);
         $buySell->delete();
         $message = 'BuySell successfully deleted';
         return response()->json(['message' =>  $message], 204);
@@ -137,12 +146,12 @@ class BuySellController extends Controller
 
     public function allBuySell(Request $request)
     {
-        $buySell = BuySell::query();
+        $buySell = ContentVisibility::published(BuySell::query());
         if (!empty($request->search))
         {
             $buySell->where('name', 'like', '%' . $request->search . '%');
         }
-        $buySell = $buySell->get();
+        $buySell = $buySell->latest()->paginate(20);
         return BuySellResource::collection($buySell);
     }
 }

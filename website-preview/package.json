@@ -1,0 +1,7 @@
+{
+  "name": "ambajogai-connect-website-preview",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": { "start": "node server.mjs", "build": "node build-preview.mjs", "check": "node --check app.js && node --check server.mjs && node --check build-preview.mjs" }
+}

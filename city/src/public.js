@@ -1,0 +1,472 @@
+import { one, rows, run, assert } from './auth.js'
+import { modules, profiles, labels, choices, links, dateValue } from './domain.js'
+import { h, input, hidden, list, btn, field, form, link, catalogView, svgIcon, MODULE_IMAGES } from './view.js'
+
+const metric = (e, kind, item) =>
+  run(e, `INSERT INTO metrics VALUES(date('now','+330 minutes'),?,?,1) ON CONFLICT(day,kind,item) DO UPDATE SET n=n+1`, kind, item)
+
+const MODULE_TAGLINES = {
+  business: 'Local directory profiles, hours, products and public contact details — verified separately by staff.|स्थानिक व्यवसाय प्रोफाइल, वेळ, उत्पादने आणि सार्वजनिक संपर्क — कर्मचाऱ्यांकडून स्वतंत्र पडताळणी.',
+  food: 'Restaurants, cafes, bakeries and dining halls — menus, cuisines and current timings.|रेस्टॉरंट, कॅफे, बेकरी व भोजनालये — मेनू, खाद्यप्रकार आणि वेळा.',
+  market: 'Buy and sell second-hand goods, electronics, furniture and vehicles directly with local residents.|वापरलेल्या वस्तू, इलेक्ट्रॉनिक्स, फर्निचर व वाहने थेट स्थानिक रहिवाशांकडून खरेदी-विक्री.',
+  property: 'Homes, flats, plots, shops and agricultural land for sale, rent or lease in Ambajogai.|अंबाजोगाईतील घरे, फ्लॅट, भूखंड, दुकाने व शेतजमीन विक्री, भाडे किंवा करारासाठी.',
+  jobs: 'Local job openings from employers. Informational listings — confirm directly with the employer.|नियोक्त्यांच्या स्थानिक नोकऱ्यांच्या संधी. थेट नियोक्त्याशी खात्री करा.',
+  services: 'Electricians, plumbers, carpenters, tutors, mechanics, photographers and everyday help.|इलेक्ट्रिशियन, प्लंबर, सुतार, शिक्षक, मेकॅनिक आणि दैनंदिन सेवा.',
+  news: 'Original local articles, civic updates and public notices with transparent timestamps.|मूळ स्थानिक लेख, शहरातील घडामोडी आणि जाहीर सूचना.',
+  events: 'Festivals, cultural gatherings, educational programmes and community events around the city.|सण, सांस्कृतिक कार्यक्रम, शैक्षणिक उपक्रम व समुदाय मेळावे.',
+  education: 'Schools, colleges and coaching centres in Ambajogai and nearby villages.|अंबाजोगाई आणि आसपासच्या गावांतील शाळा, महाविद्यालये व शिकवणी वर्ग.',
+  healthcare: 'Hospitals, clinics, doctors and pharmacies with published contact details and timings.|रुग्णालये, दवाखाने, डॉक्टर आणि औषधालयांची माहिती व वेळा.',
+  travel: 'Local transport, travel agencies and helpful routes around Beed district.|स्थानिक वाहतूक, प्रवास संस्था आणि बीड जिल्ह्यातील मार्ग.',
+  community: 'Volunteer drives, local programmes and neighbourhood community announcements.|स्वयंसेवा, स्थानिक उपक्रम आणि परिसरातील समुदाय घोषणा.',
+  offers: 'Dated deals and festival promotions from approved local businesses — expired offers hide automatically.|मंजूर व्यवसायांच्या तारखेसह ऑफर — मुदत संपताच आपोआप लपतात.',
+  ads: 'Clearly labelled sponsored announcements and business promotions, dated and kept separate from organic results.|स्पष्टपणे नमूद प्रायोजित जाहिराती आणि व्यवसाय प्रमोशन.',
+}
+
+const STORY_SUBTITLES = {
+  offers: 'Dated deals|चालू सवलती',
+  property: 'Buy, rent & plots|घरे व भूखंड',
+  market: 'Local classifieds|खरेदी-विक्री',
+  events: 'Around town|शहरातील कार्यक्रम',
+  jobs: 'Local openings|स्थानिक संधी',
+  food: 'Menus & dining|खाद्य व मेनू',
+  business: 'Shops & trades|दुकाने व सेवा',
+}
+
+async function browse(c, m, suggest = false) {
+  const { q, e, page, t, L, nav, mod, cards, pager, places, cats, layout, name, href } = c
+  const where = ['1'], args = [], add = (cond, arg) => { where.push(cond); args.push(arg) }
+  if (m) add('module=?', m)
+  if (q.location) { where.push('(location=? OR location IN (SELECT id FROM locations WHERE parent=?))'); args.push(q.location, q.location) }
+  if (q.category) { where.push('(category=? OR category IN (SELECT id FROM categories WHERE parent=? AND active=1))'); args.push(q.category, q.category) }
+  for (const k of ['min', 'max', 'beds', 'size']) {
+    if (q[k]) {
+      assert(/^\d{1,11}$/.test(q[k]))
+      add(({ min: 'price>=?', max: 'price<=?', beds: "CAST(json_extract(details,'$.beds') AS INTEGER)>=?", size: "CAST(json_extract(details,'$.size') AS INTEGER)>=?" })[k], +q[k])
+    }
+  }
+  for (const k of ['cuisine', 'qualification', 'terms', 'employment', 'condition', 'furnishing']) {
+    if (q[k]) add(`instr(lower(json_extract(details,'$.${k}')),lower(?))`, q[k].slice(0, 75))
+  }
+  const search = (q.q || '').trim().slice(0, 75)
+  for (const term of search.split(/\s+/).filter(Boolean).slice(0, 6)) {
+    const hits = Object.keys(modules).filter(k => modules[k].toLowerCase().includes(term.toLowerCase()))
+    const expr = ['title', 'body', 'cat', 'catmr', 'area', 'areamr', 'module', ...['titleMr', 'bodyMr', 'products', 'menu', 'catalog', 'cuisine', 'address', 'qualification', 'employer', 'venue'].map(k => `coalesce(json_extract(details,'$.${k}'),'')`)].join("||' '||")
+    add(`(instr(lower(${expr}),lower(?)) ${hits.length ? 'OR module IN (' + hits.map(k => `'${k}'`).join(',') + ')' : ''})`, term)
+  }
+  const sort = q.sort === 'latest' ? 'updated DESC' : { low: 'price IS NULL,price', high: 'price DESC', soon: 'starts' }[q.sort]
+  const posts = await rows(e, `SELECT * FROM live WHERE ${where.join(' AND ')} ORDER BY ${typeof sort === 'string' ? sort : 'featured DESC,updated DESC'},id LIMIT ? OFFSET ?`, ...args, suggest ? 6 : 13, (page - 1) * 12)
+  if (suggest) return Response.json(posts.map(p => ({ title: name(p), url: href(p), category: mod(p.module) })))
+  if (search && posts.length) await metric(e, 'search', posts[0].module)
+
+  const title = m ? mod(m) : t('Search results|शोधाचे निकाल')
+  const tagline = m ? t(MODULE_TAGLINES[m]) : t('Search across every reviewed listing, offer, business, property, job and update in Ambajogai.|अंबाजोगाईतील सर्व मंजूर जाहिराती, ऑफर, व्यवसाय, मालमत्ता, नोकऱ्या आणि बातम्यांमध्ये शोधा.')
+  const bannerImg = m ? MODULE_IMAGES[m] : '/city.jpg'
+
+  const filters = `<details class="filters-wrap" open>
+    <summary>${t('Filter & sort listings|गाळणी व क्रमवारी')} <span>${posts.slice(0, 12).length}${posts.length > 12 ? '+' : ''} ${t('shown|दाखवले')}</span></summary>
+    <form class="filters">
+      ${field(t('Keyword|शब्द'), input('q', search, 'search', `placeholder="${t('Search…|शोधा…')}" aria-label="Search"`))}
+      ${m ? field(t('Category|प्रकार'), list('category', await cats(m), q.category, t('All categories|सर्व प्रकार'))) : field(t('Section|विभाग'), list('module', nav.map(k => [k, mod(k)]), q.module, t('All sections|सर्व विभाग')))}
+      ${field(t('Area|परिसर'), list('location', await places(), q.location, t('All areas|सर्व परिसर')))}
+      ${['market', 'property', 'jobs', 'offers', ''].includes(m) ? ['min', 'max'].map((k, i) => field(t(i ? 'Max ₹|कमाल ₹' : 'Min ₹|किमान ₹'), input(k, q[k], 'number', 'min="0"'))).join('') : ''}
+      ${m === 'property' ? field(t('Terms|अट'), list('terms', choices(m, 'terms').map(x => [x.split('|')[0], t(x)]), q.terms, t('All terms|सर्व व्यवहार'))) + field(t('Min bedrooms|किमान शयनकक्ष'), input('beds', q.beds, 'number', 'min="0"')) + field(t('Min size (sq ft)|किमान क्षेत्रफळ'), input('size', q.size, 'number', 'min="0"')) : ''}
+      ${m === 'jobs' ? field(t(labels.qualification), input('qualification', q.qualification)) + field(t(labels.employment), input('employment', q.employment)) : m === 'food' ? field(t(labels.cuisine), input('cuisine', q.cuisine)) : m === 'market' ? field(t('Condition|स्थिती'), list('condition', choices(m, 'condition').map(x => [x.split('|')[0], t(x)]), q.condition, t('Any condition|सर्व स्थिती'))) : ''}
+      ${field(t('Sort|क्रम'), list('sort', [['low', t('Price ↑|किंमत ↑')], ['high', t('Price ↓|किंमत ↓')], ['soon', t('By date|तारखेनुसार')], ['latest', t('Newest|नवीन')]], q.sort, t('Featured|निवडक')))}
+      <div class="filters-actions">${btn(t('Apply|शोधा'))}${link(L + '/' + (m || 'search'), t('Clear|काढा'), 'btn btn-ghost btn-sm')}</div>
+    </form>
+  </details>`
+
+  const promos = ['business', 'food', 'services'].includes(m) && page === 1
+    ? await rows(e, `SELECT p.* FROM live p JOIN live b ON b.id=p.parent WHERE p.module='ads' AND json_extract(p.details,'$.placement')='Directory' AND b.module=? ORDER BY p.featured DESC,p.updated DESC LIMIT 3`, m)
+    : []
+  for (const p of promos) await metric(e, 'impression', p.id)
+
+  const iconCats = m && !q.category && page === 1
+    ? await rows(e, `SELECT c.id,c.en,c.mr,c.icon FROM categories c LEFT JOIN categories p ON p.id=c.parent WHERE c.module=? AND c.active=1 AND c.icon<>'' AND (c.parent IS NULL OR p.active=1) ORDER BY c.rank,c.id LIMIT 18`, m)
+    : []
+  const iconNav = iconCats.length
+    ? `<div class="category-links">${iconCats.map(x => `<a href="?${h(new URLSearchParams({ ...q, category: x.id, page: 1 }))}"><img loading="lazy" src="/media/${h(x.icon)}/small" alt="">${h(x[c.lang])}</a>`).join('')}</div>`
+    : ''
+
+  const banner = `<section class="page-banner">
+    <img class="page-banner-bg" src="${bannerImg}" alt="" decoding="async">
+    <span class="eyebrow">${h(m ? t('Ambajogai Directory|अंबाजोगाई निर्देशिका') : t('Universal Search|सर्वसमावेशक शोध'))}</span>
+    <h1>${h(title)}</h1>
+    <p>${h(tagline)}</p>
+    <div class="page-banner-meta">
+      <span class="badge badge-gold">${svgIcon('shield', 12)} ${t('Reviewed before publishing|प्रसिद्धीपूर्वी तपासणी')}</span>
+      ${m === 'jobs' ? `<span class="badge badge-warn">${t('Verify employer directly|नियोक्त्याशी थेट खात्री करा')}</span>` : ''}
+      ${m === 'property' ? `<span class="badge badge-warn">${t('Verify title & documents|मालकी व कागदपत्रे तपासा')}</span>` : ''}
+      ${m ? link(L + '/post?module=' + m, '＋ ' + t('List here free|येथे मोफत नोंद करा'), 'badge badge-gold') : ''}
+    </div>
+  </section>`
+
+  const promoBand = promos.length
+    ? `<section class="sponsored-band"><div class="sponsored-head"><h2><span class="badge badge-sponsored">${t('Sponsored|प्रायोजित')}</span> ${t('Advertisements|जाहिराती')}</h2></div>${cards(promos)}</section>`
+    : ''
+
+  return layout(title, banner + iconNav + filters + promoBand + cards(posts.slice(0, 12)) + pager(posts.length > 12), {
+    public: !!m && !Object.keys(q).some(k => k !== 'page'),
+    image: bannerImg,
+  })
+}
+
+async function home(c) {
+  const { e, url, L, t, nav, search, mod, layout, cards } = c
+  const sections = await rows(e, 'SELECT * FROM sections WHERE active=1 ORDER BY rank')
+  const latest = await rows(e, `SELECT * FROM (SELECT *,row_number() OVER(PARTITION BY module ORDER BY featured DESC,updated DESC) pos FROM live) WHERE pos<=4`)
+  const storyModules = ['offers', 'property', 'market', 'events', 'jobs', 'food', 'business']
+  const popular = await rows(e, "SELECT item,sum(n) total FROM metrics WHERE kind='search' AND day>=date('now','-30 days') GROUP BY item ORDER BY total DESC LIMIT 5")
+  const trends = await rows(e, `SELECT p.*,sum(m.n) hits FROM live p JOIN metrics m ON m.item=p.id AND m.kind='view' WHERE m.day>=date('now','-7 days') GROUP BY p.id ORDER BY hits DESC LIMIT 4`)
+
+  const intro = t('Everything Local.|आपलं शहर.')
+  const city = t('Everything Ambajogai.|आपलं अंबाजोगाई.')
+  const origin = e.MODE === 'production' ? 'https://ambajogai.com' : url.origin
+
+  const homeJsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        name: 'Ambajogai.com',
+        url: origin + L,
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: origin + L + '/search?q={search_term_string}',
+          'query-input': 'required name=search_term_string',
+        },
+      },
+      {
+        '@type': 'Organization',
+        name: 'Ambajogai Connect',
+        url: origin,
+        logo: origin + '/assets/mark.svg',
+      },
+    ],
+  }
+
+  const quickChips = ['offers', 'food', 'property', 'market', 'jobs', 'services']
+  const hero = `<section class="hero" aria-labelledby="hero-title">
+    <img class="hero-bg" src="/city.jpg" alt="${t('Ambajogai heritage street at golden hour|सोनेरी प्रकाशातील अंबाजोगाईचा रस्ता')}" fetchpriority="high" decoding="async" width="1600" height="667">
+    <div class="wrap">
+      <div class="hero-inner">
+        <p class="eyebrow">${t('Maharashtra · Beed district|महाराष्ट्र · बीड जिल्हा')}</p>
+        <h1 id="hero-title">${intro}<em>${city}</em></h1>
+        <p class="hero-lead">${t('Find restaurant offers, homes for rent or sale, buy-and-sell deals, local jobs, trusted businesses and civic updates across Ambajogai — completely free to browse.|रेस्टॉरंट ऑफर, विक्री व भाड्याची घरे, खरेदी-विक्री, स्थानिक नोकऱ्या, विश्वासार्ह व्यवसाय आणि शहरातील ताज्या घडामोडी — लॉग इन न करता शोधा.')}</p>
+        ${search}
+        <div class="quick-chips">
+          <span>${t('Popular:|लोकप्रिय:')}</span>
+          ${quickChips.map(k => `<a class="chip" href="${L}/${k}">${h(mod(k))}</a>`).join('')}
+        </div>
+        <div class="trust-bar">
+          <span class="trust-item">${svgIcon('eye', 16)} ${t('Browse without sign-in|लॉग इनशिवाय पहा')}</span>
+          <span class="trust-item">${svgIcon('shield', 16)} ${t('Reviewed before publishing|प्रसिद्धीपूर्वी तपासणी')}</span>
+          <span class="trust-item">${svgIcon('globe', 16)} ${t('English & मराठी|इंग्रजी व मराठी')}</span>
+        </div>
+      </div>
+    </div>
+  </section>`
+
+  const stories = `<section class="section-block compact" aria-label="${t('Popular sections|लोकप्रिय विभाग')}">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <h2>${t('Browse Ambajogai|अंबाजोगाई फिरून पहा')}</h2>
+          <p>${t('Seven essential gateways into daily offers, homes, classifieds, jobs and local businesses.|ऑफर, घरे, खरेदी-विक्री, नोकऱ्या आणि व्यवसायांसाठी सात प्रमुख मार्ग.')}</p>
+        </div>
+        ${link(L + '/search', t('Explore all →|सर्व पहा →'), 'section-link')}
+      </div>
+      <div class="story-rail">${storyModules.map(k => {
+        const post = latest.find(p => p.module === k)
+        const details = post ? JSON.parse(post.details) : {}
+        const image = details.images?.[0]
+        const target = post ? `${L}/${k}/${encodeURIComponent(post.slug)}` : `${L}/${k}`
+        const photo = image ? `/media/${image}/small` : MODULE_IMAGES[k]
+        return `<a class="story" href="${target}" aria-label="${h(mod(k))}${post ? ': ' + h(c.name(post)) : ''}">
+          <span class="story-ring">
+            <span class="story-circle">
+              <img src="${photo}" alt="" loading="lazy" decoding="async" width="560" height="560">
+              <span class="story-scrim" aria-hidden="true"></span>
+              ${post ? `<span class="story-live">${t('Live|सक्रिय')}</span>` : ''}
+              ${details.videos?.length ? '<span class="story-video" aria-hidden="true">▶</span>' : ''}
+            </span>
+          </span>
+          <span class="story-label">${h(mod(k))}<span class="story-sub">${h(post ? c.name(post) : t(STORY_SUBTITLES[k]))}</span></span>
+        </a>`
+      }).join('')}</div>
+    </div>
+  </section>`
+
+  const secondary = nav.filter(k => !storyModules.includes(k))
+  const moreCats = `<section class="section-block section-tinted compact">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <h2>${t('More to explore|आणखी शोधा')}</h2>
+          <p>${t('Services, city news, education, healthcare, travel, community and labelled advertisements.|सेवा, बातम्या, शिक्षण, आरोग्य, प्रवास, समुदाय आणि नमूद जाहिराती.')}</p>
+        </div>
+      </div>
+      <div class="tiles">${secondary.map(k => `<a href="${L}/${k}"><b>${svgIcon(k, 21)}</b><span class="tile-meta"><strong>${h(mod(k))}</strong><small>${t('Browse section →|विभाग पहा →')}</small></span></a>`).join('')}</div>
+    </div>
+  </section>`
+
+  const liveBlocks = sections.filter(({ module: k }) => ['ads', 'trending', ...storyModules].includes(k)).map(({ module: k }) => {
+    const items = k === 'trending'
+      ? trends
+      : latest.filter(p => p.module === k && (k !== 'ads' || JSON.parse(p.details).placement === 'Home'))
+    const pop = k === 'trending' && popular.length
+      ? `<p class="row"><small>${t('Popular searches|लोकप्रिय शोध')}:</small> ${popular.map(x => link(L + '/' + x.item, mod(x.item), 'chip')).join(' ')}</p>`
+      : ''
+    if (!items.length) return pop
+    const heading = k === 'trending' ? t('Trending this week|या आठवड्यात लोकप्रिय') : mod(k)
+    const isAd = k === 'ads'
+    return `<section class="section-block compact">
+      <div class="wrap">
+        <div class="${isAd ? 'sponsored-band' : ''}">
+          <div class="section-head">
+            <h2>${isAd ? `<span class="badge badge-sponsored">${t('Sponsored|प्रायोजित')}</span> ` : ''}${h(heading)}</h2>
+            ${k === 'trending' ? '' : link(L + '/' + k, t('View all →|सर्व पहा →'), 'section-link')}
+          </div>
+          ${cards(items)}
+          ${pop}
+        </div>
+      </div>
+    </section>`
+  }).join('')
+
+  for (const p of latest.filter(p => p.module === 'ads' && JSON.parse(p.details).placement === 'Home' && sections.some(x => x.module === 'ads'))) {
+    await metric(e, 'impression', p.id)
+  }
+
+  const pillars = `<section class="section-block">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">${t('City ecosystem|शहराचे डिजिटल व्यासपीठ')}</span>
+          <h2>${t('Built for real local transactions|खऱ्या स्थानिक व्यवहारांसाठी तयार')}</h2>
+          <p>${t('Whether you are discovering a dining deal, searching for a home, buying locally, or growing your business — every flow is structured for clarity and direct trust.|रेस्टॉरंट ऑफर, घराचा शोध, खरेदी-विक्री किंवा व्यवसाय वाढ — प्रत्येक व्यवहार पारदर्शक आणि थेट संपर्कासाठी रचलेला.')}</p>
+        </div>
+      </div>
+      <div class="pillars">
+        <article class="pillar">
+          <div class="pillar-top"><span class="pillar-icon">${svgIcon('food', 22)}</span><span class="pillar-tag">${t('Menus & Deals|मेनू व ऑफर')}</span></div>
+          <h3>${t('Food & Restaurant Offers|खाद्य व रेस्टॉरंट ऑफर')}</h3>
+          <p>${t('Explore local menus with prices, opening hours and dated offers that expire automatically when finished.|किमतींसह मेनू, उघडण्याच्या वेळा आणि मुदत संपल्यावर आपोआप बंद होणाऱ्या ऑफर पहा.')}</p>
+          ${link(L + '/offers', t('Browse offers →|ऑफर पहा →'), 'section-link')}
+        </article>
+        <article class="pillar">
+          <div class="pillar-top"><span class="pillar-icon">${svgIcon('property', 22)}</span><span class="pillar-tag">${t('Sale · Rent · Lease|विक्री · भाडे')}</span></div>
+          <h3>${t('Real Estate & Property|मालमत्ता व घरे')}</h3>
+          <p>${t('Filter homes, flats, shops and plots by locality, size, bedrooms and budget — with clear verification reminders.|परिसर, क्षेत्रफळ, खोल्या आणि बजेटनुसार घरे, दुकाने व भूखंड शोधा.')}</p>
+          ${link(L + '/property', t('Explore property →|मालमत्ता पहा →'), 'section-link')}
+        </article>
+        <article class="pillar">
+          <div class="pillar-top"><span class="pillar-icon">${svgIcon('market', 22)}</span><span class="pillar-tag">${t('Buy & Sell|खरेदी-विक्री')}</span></div>
+          <h3>${t('Local Marketplace|स्थानिक बाजार')}</h3>
+          <p>${t('List electronics, vehicles, furniture and everyday goods directly with Ambajogai residents. Mark sold in one tap.|इलेक्ट्रॉनिक्स, वाहने, फर्निचर आणि इतर वस्तू थेट स्थानिक रहिवाशांशी व्यवहार करा.')}</p>
+          ${link(L + '/market', t('Visit market →|बाजार पहा →'), 'section-link')}
+        </article>
+        <article class="pillar">
+          <div class="pillar-top"><span class="pillar-icon">${svgIcon('business', 22)}</span><span class="pillar-tag">${t('Directory & Jobs|निर्देशिका व नोकऱ्या')}</span></div>
+          <h3>${t('Businesses, Services & Jobs|व्यवसाय, सेवा व नोकऱ्या')}</h3>
+          <p>${t('Discover verified local business profiles, products, home services and employer job postings in one place.|पडताळलेले व्यवसाय, उत्पादने, घरगुती सेवा आणि स्थानिक नोकऱ्या एकाच ठिकाणी.')}</p>
+          ${link(L + '/business', t('View directory →|निर्देशिका पहा →'), 'section-link')}
+        </article>
+      </div>
+    </div>
+  </section>`
+
+  const howItWorks = `<section class="section-block section-tinted">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">${t('Simple user flow|सोपी प्रक्रिया')}</span>
+          <h2>${t('How Ambajogai.com works|अंबाजोगाई डॉट कॉम कसे चालते')}</h2>
+        </div>
+      </div>
+      <div class="steps">
+        <div class="step-card">
+          <span class="step-num">1</span>
+          <h3>${t('Discover freely without sign-in|लॉग इन न करता शोधा')}</h3>
+          <p>${t('Search across all 14 city categories in English or Marathi. Filter by area, price, type and date — zero account required to browse.|इंग्रजी किंवा मराठीत १४ विभागांत परिसर, किंमत, प्रकार आणि तारखेनुसार शोधा.')}</p>
+        </div>
+        <div class="step-card">
+          <span class="step-num">2</span>
+          <h3>${t('Verify directly & deal safely|थेट खात्री करा व सुरक्षित व्यवहार करा')}</h3>
+          <p>${t('Call or WhatsApp using public contact details deliberately shared for the listing. Every offer expires automatically and deals happen directly.|जाहिरातीतील सार्वजनिक क्रमांकावर थेट संपर्क साधा. व्यवहार तुमच्यात थेट व पारदर्शक राहतो.')}</p>
+        </div>
+        <div class="step-card">
+          <span class="step-num">3</span>
+          <h3>${t('Post free with staff review|मोफत नोंद करा व तपासणी मिळवा')}</h3>
+          <p>${t('Sign in with your mobile OTP to post goods, property, jobs, events or a business profile. Every edit stays private until reviewed.|मोबाइल ओटीपीने लॉग इन करून मोफत जाहिरात द्या. प्रत्येक बदल मंजुरीनंतरच सार्वजनिक होतो.')}</p>
+        </div>
+      </div>
+    </div>
+  </section>`
+
+  const trustCharter = `<section class="section-block">
+    <div class="wrap">
+      <div class="charter">
+        <div>
+          <span class="eyebrow">${t('Why residents trust us|विश्वासार्हतेची हमी')}</span>
+          <h2>${t('Built for trust, not clutter.|गोंधळाऐवजी विश्वासासाठी बांधले.')}</h2>
+          <p>${t('Ambajogai.com never invents reviews, hides sponsorships or takes a cut from your deals. Your sign-in number stays private, and moderation keeps public listings clean and accountable.|आम्ही बनावट रिव्ह्यू तयार करत नाही, जाहिराती लपवत नाही किंवा व्यवहारावर कमिशन घेत नाही. तुमचा लॉग इन क्रमांक नेहमी खाजगी राहतो.')}</p>
+          <div class="row">
+            ${link(L + '/guidelines', t('Read guidelines|मार्गदर्शक तत्त्वे वाचा'), 'btn btn-gold-outline btn-sm')}
+            ${link(L + '/disclaimer', t('Safety disclaimer|सुरक्षा सूचना'), 'btn btn-ghost btn-sm')}
+          </div>
+        </div>
+        <ul class="charter-list">
+          <li>${svgIcon('shield', 18)}<span>${t('Every listing and photo is reviewed before going public — edits return to review.|प्रत्येक जाहिरात आणि फोटो प्रसिद्धीपूर्वी तपासला जातो.')}</span></li>
+          <li>${svgIcon('lock', 18)}<span>${t('Private mobile numbers used for OTP sign-in are never published or sold.|ओटीपीसाठी वापरलेला मोबाइल क्रमांक कधीही सार्वजनिक केला जात नाही.')}</span></li>
+          <li>${svgIcon('check', 18)}<span>${t('Verified badges appear only after an independent staff verification decision.|पडताळणी चिन्ह केवळ स्वतंत्र तपासणीनंतरच दाखवले जाते.')}</span></li>
+          <li>${svgIcon('flag', 18)}<span>${t('Clear Sponsored labels on ads, automatic offer expiry and one-click reporting.|जाहिरातींवर स्पष्ट प्रायोजित लेबल, ऑफरची आपोआप मुदत आणि त्वरित तक्रार.')}</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>`
+
+  const ctaBand = `<section class="section-block compact">
+    <div class="wrap">
+      <div class="cta-band">
+        <div>
+          <h2>${t('Have something to share with Ambajogai?|अंबाजोगाईसोबत काही शेअर करायचे आहे का?')}</h2>
+          <p>${t('Free initial release for residents and local businesses. List a home, item, job opening, event, restaurant menu or current offer.|रहिवासी आणि स्थानिक व्यवसायांसाठी मोफत नोंदणी — घर, वस्तू, नोकरी, कार्यक्रम, मेनू किंवा ऑफर पोस्ट करा.')}</p>
+        </div>
+        <div class="cta-band-actions">
+          ${link(L + '/post?module=business', t('List a business|व्यवसाय नोंदवा'), 'btn btn-gold-outline')}
+          ${link(L + '/post', '＋ ' + t('Post a listing|जाहिरात द्या'), 'btn')}
+        </div>
+      </div>
+    </div>
+  </section>`
+
+  return layout(intro + ' ' + city, hero + stories + liveBlocks + moreCats + pillars + howItWorks + trustCharter + ctaBand, {
+    public: true,
+    home: true,
+    image: '/city.jpg',
+    json: homeJsonLd,
+  })
+}
+
+async function detail(c, m, slug, recordView = true) {
+  const { e, u, t, L, mr, url, mod, cards, layout, name, href, money } = c
+  const p = await one(e, 'SELECT * FROM live WHERE module=? AND slug=?', m, slug)
+  assert(p, 404)
+  if (recordView) { await metric(e, 'view', p.id); if (m === 'ads') await metric(e, 'click', p.id) }
+  const d = JSON.parse(p.details)
+  const title = name(p)
+  const body = (mr && d.bodyMr) || p.body
+  const related = await rows(e, 'SELECT * FROM live WHERE id<>? AND (parent=? OR module=?) ORDER BY (parent=?) DESC,updated DESC LIMIT 4', p.id, p.id, m, p.id)
+  const parent = p.parent && await one(e, 'SELECT * FROM live WHERE id=?', p.parent)
+  const saved = u && await one(e, 'SELECT 1 FROM saved WHERE uid=? AND post=?', u.id, p.id)
+
+  const galleryItems = [
+    ...d.images.map(id => `<img loading="lazy" decoding="async" src="/media/${id}" srcset="/media/${id}/small 420w, /media/${id} 1200w" alt="${h(title)}">`),
+    ...(d.videos || []).map(id => `<video controls playsinline preload="metadata" src="/media/${id}" aria-label="${h(title)}"></video>`),
+  ]
+  const gallery = galleryItems.length ? `<div class="gallery">${galleryItems.join('')}</div>` : ''
+
+  const values = {
+    ...d,
+    starts: p.starts ? dateValue(p.starts).replace('T', ' ') + ' IST' : '',
+    ends: p.ends ? dateValue(p.ends).replace('T', ' ') + ' IST' : '',
+  }
+  const factRows = Object.entries(values)
+    .filter(([k, v]) => v && labels[k] && !['ownerName', 'contact', 'whatsapp', 'titleMr', 'bodyMr', 'seo', 'description'].includes(k))
+    .map(([k, v]) => `<div class="fact-item"><dt>${t(labels[k])}</dt><dd>${links.includes(k) ? link(v, t(labels[k])) : h(t(choices(m, k)?.find(x => x.split('|')[0] === v)) || v)}</dd></div>`)
+    .join('')
+
+  const path = url.origin + href(p)
+  const breadcrumbs = {
+    '@type': 'BreadcrumbList',
+    itemListElement: [mod(m), title].map((n, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      name: n,
+      item: i ? path : url.origin + L + '/' + m,
+    })),
+  }
+  const type = ({ business: 'LocalBusiness', food: 'Restaurant', services: 'LocalBusiness', news: 'Article', events: 'Event' })[m]
+  const entity = type ? {
+    '@type': type,
+    name: title,
+    description: body,
+    url: path,
+    ...(d.images.length ? { image: d.images.map(id => url.origin + '/media/' + id) } : {}),
+    ...(profiles.includes(m) ? { address: { '@type': 'PostalAddress', streetAddress: d.address, addressLocality: mr ? p.areamr : p.area, addressCountry: 'IN' }, telephone: '+91' + d.contact } : {}),
+    ...(m === 'food' ? { servesCuisine: d.cuisine } : {}),
+    ...(m === 'news' ? { headline: title, author: { '@type': 'Person', name: d.author }, dateModified: new Date(p.updated * 1000).toISOString(), inLanguage: mr ? 'mr' : 'en' } : {}),
+    ...(m === 'events' ? { startDate: new Date(p.starts * 1000).toISOString(), endDate: new Date(p.ends * 1000).toISOString(), location: { '@type': 'Place', name: d.venue, address: mr ? p.areamr : p.area }, organizer: { '@type': 'Organization', name: d.organizer } } : {}),
+  } : null
+  const json = { '@context': 'https://schema.org', '@graph': entity ? [breadcrumbs, entity] : [breadcrumbs] }
+
+  const safetyNote = {
+    property: 'Verify title and documents independently.|मालकी आणि कागदपत्रे स्वतः तपासा.',
+    jobs: 'Check the employer directly. Government updates are unofficial. Never pay advance fees.|नियोक्त्याशी खात्री करा. शासकीय अपडेट अधिकृत नाहीत. आगाऊ शुल्क देऊ नका.',
+    market: 'Meet in a public place and inspect the item before making payment.|सार्वजनिक ठिकाणी भेटा आणि पैसे देण्यापूर्वी वस्तू नीट तपासा.',
+    offers: 'Confirm offer availability and terms directly with the business before visiting.|जाण्यापूर्वी व्यवसायाशी ऑफरची उपलब्धता व अटी खात्री करा.',
+  }[m] || 'Deal directly and verify details independently before paying. Ambajogai.com does not process payments.|पैसे देण्यापूर्वी तपशिलाची स्वतः खात्री करा. अंबाजोगाई डॉट कॉम पेमेंट हाताळत नाही.'
+
+  const isAd = m === 'ads'
+  const mainContent = `<article class="detail-main">
+    <div class="detail-kicker">
+      ${link(L + '/' + m, mod(m))}
+      <span aria-hidden="true">·</span>
+      <span>${h(mr ? p.areamr : p.area)}</span>
+      <span aria-hidden="true">·</span>
+      <span>${h(mr ? p.catmr : p.cat)}</span>
+    </div>
+    <h1>${h(title)}</h1>
+    <div class="detail-badges">
+      <span class="badge ${isAd ? 'badge-sponsored' : 'badge-gold'}">${isAd ? t('Sponsored · Advertisement|प्रायोजित · जाहिरात') : h(mod(m))}</span>
+      ${p.verified ? `<span class="badge badge-verified">${svgIcon('check', 13)} ${t('Business checked by staff|व्यवसायाची स्वतंत्र पडताळणी झाली')}</span>` : ''}
+      ${m === 'news' ? `<span class="badge">${svgIcon('clock', 12)} ${t('Published|प्रकाशित')} · ${dateValue(p.updated).replace('T', ' ')} IST</span>` : ''}
+      ${p.ends ? `<span class="badge badge-warn">${svgIcon('clock', 12)} ${t('Valid until|मुदत')} ${h(dateValue(p.ends).replace('T', ' '))} IST</span>` : ''}
+    </div>
+    ${parent ? `<a class="detail-parent-link" href="${href(parent)}">${svgIcon('business', 16)} ${t('Listed by|व्यवसाय')}: ${h(name(parent))} →</a>` : ''}
+    ${gallery}
+    ${p.price == null ? '' : `<div class="price-banner"><strong>${money(p.price)}</strong>${d.terms ? `<span class="badge badge-gold">${h(t(choices(m, 'terms')?.find(x => x.split('|')[0] === d.terms)) || d.terms)}</span>` : ''}</div>`}
+    <p class="copy">${h(body)}</p>
+    ${factRows ? `<dl class="facts">${factRows}</dl>` : ''}
+    ${catalogView(c, d.catalog)}
+    <div class="safety-box">
+      <h4>${svgIcon('alert', 17)} ${t('Before you transact|व्यवहार करण्यापूर्वी')}</h4>
+      <p>${t(safetyNote)}</p>
+    </div>
+  </article>`
+
+  const rail = `<aside class="detail-rail" aria-label="${t('Actions and contact|संपर्क आणि पर्याय')}">
+    <div class="rail-card featured-rail">
+      <h2>${t('Contact & respond|संपर्क साधा')}</h2>
+      <p>${d.contact ? t('Public contact deliberately shared for this listing.|या जाहिरातीसाठी दिलेली सार्वजनिक संपर्क माहिती.') : t('Use the links below to share, save or report this listing.|ही जाहिरात शेअर, जतन किंवा तक्रार करण्यासाठी खालील पर्याय वापरा.')}</p>
+      <div class="rail-actions">
+        ${d.contact ? `<a class="btn btn-block" href="${h('tel:+91' + d.contact)}">${svgIcon('phone', 17)} +91 ${h(d.contact)}</a>` : ''}
+        ${d.whatsapp ? `<a class="btn btn-whatsapp btn-block" href="${h('https://wa.me/91' + d.whatsapp)}" rel="noopener noreferrer">WhatsApp</a>` : ''}
+        <a class="btn btn-gold-outline btn-block" href="${h('https://wa.me/?text=' + encodeURIComponent(title + ' ' + path))}" rel="noopener noreferrer">${t('Share|शेअर करा')} (WhatsApp)</a>
+        <button class="btn btn-ghost btn-block btn-sm" type="button" data-share-url="${h(path)}" data-share-title="${h(title)}">${svgIcon('share', 15)} ${t('Copy link|लिंक कॉपी करा')}</button>
+      </div>
+      <div class="rail-secondary">
+        ${u ? form(L + '/save', hidden('id', p.id) + btn(t(saved ? 'Unsave|काढा' : 'Save|जतन करा'), '', '', 'btn btn-ghost btn-sm btn-block')) : link(L + '/login', t('Sign in to save|जतन करण्यासाठी लॉग इन करा'), 'btn btn-ghost btn-sm')}
+        ${link(L + '/report?id=' + p.id, t('Report|तक्रार'), 'btn btn-ghost btn-sm')}
+      </div>
+    </div>
+    <div class="rail-card">
+      <div class="rail-trust">${svgIcon('shield', 18)}<span>${t('Reviewed by moderation staff prior to publication. Private sign-in numbers are never displayed.|प्रसिद्धीपूर्वी नियंत्रक तपासतात. खाजगी लॉग इन क्रमांक कधीही दाखवले जात नाहीत.')}</span></div>
+    </div>
+  </aside>`
+
+  const relatedSection = related.length
+    ? `<section class="section-block compact"><div class="section-head"><h2>${t('Related listings|संबंधित जाहिराती')}</h2>${link(L + '/' + m, t('View all →|सर्व पहा →'), 'section-link')}</div>${cards(related)}</section>`
+    : ''
+
+  return layout(!mr && d.seo || title, `<div class="detail-layout">${mainContent}${rail}</div>${relatedSection}`, {
+    public: true,
+    ogType: m === 'news' ? 'article' : 'website',
+    json,
+    desc: (!mr && d.description) || body.slice(0, 155),
+    image: d.images.length ? '/media/' + d.images[0] : MODULE_IMAGES[m],
+  })
+}
+
+export { home, browse, detail, metric }

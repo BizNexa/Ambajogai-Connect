@@ -81,7 +81,7 @@ Sanctum and Socialite are dependencies, but their presence alone does not establ
 | Module | Source present |
 | --- | --- |
 | Accounts | Login, signup, profile/about-you, and settings screens; JWT login/register API methods |
-| Password management | Forgot-password, OTP, reset-password, and change-password screens; corresponding backend routes are missing from this snapshot |
+| Password management | Forgot-password, OTP, reset-password, and change-password screens; matching backend endpoints are now implemented |
 | News | Feed, details, creation/editing screens, user submissions, API and admin controllers |
 | Offers | Feed, details, creation, user submissions, API and admin controllers |
 | Events | Feed, details, creation, user submissions, API and admin controllers |
@@ -106,35 +106,46 @@ The API guard defaults to JWT in `config/auth.php`. `AuthController::login()` re
 
 All paths in this section include Laravel's `/api` prefix. This is a route inventory, not a guarantee that every controller action is complete.
 
-### Account routes
+### Account and discovery routes
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/api/login` | Authenticate and obtain a JWT |
-| POST | `/api/register` | Create an account and assign the `User` role |
-| GET | `/api/user` | Return the current API user |
-| POST | `/api/logout` | Log out the current API user |
+| POST | `/api/login` | Authenticate and obtain a JWT; rate limited |
+| POST | `/api/register` | Create an account and assign the `User` role; rate limited |
+| POST | `/api/google-post` | Verify a Google ID token and return a JWT; requires `GOOGLE_CLIENT_ID` |
+| POST | `/api/password/forgot` | Send a short-lived reset OTP by configured email |
+| POST | `/api/password/verify` | Verify an OTP |
+| POST | `/api/password/reset` | Set a password with a valid OTP |
+| GET | `/api/home` | Return featured and latest approved content by module |
+| GET | `/api/search?q=...` | Search across approved modules with pagination and filters |
+| GET | `/api/tags` | Return tags |
+| GET | `/api/user`, `/api/profile` | Return the authenticated account |
+| PATCH | `/api/profile`, `/api/user/profile` | Update profile name, email, or image |
+| POST | `/api/change-password` | Change password using the current password |
+| POST | `/api/logout` | Invalidate the current API JWT |
+
+Login, registration, Google sign-in, and OTP endpoints are rate limited. The account routes and all content writes require `auth:api`.
 
 ### Public listing routes
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/all-news/{tag?}` | News listing with optional tag argument |
-| GET | `/api/all-offers` | Offers listing |
-| GET | `/api/all-events` | Events listing |
-| GET | `/api/all-jobs` | Jobs listing |
-| GET | `/api/all-properties/{location?}/{type?}` | Properties listing with optional arguments |
-| GET | `/api/all-buy-sell` | Buy/sell listing |
+| GET | `/api/all-news/{tag?}` | Paginated approved/unexpired news, optionally filtered by tag |
+| GET | `/api/all-offers` | Paginated approved/unexpired offers |
+| GET | `/api/all-events` | Paginated approved/unexpired events |
+| GET | `/api/all-jobs` | Paginated approved/unexpired jobs |
+| GET | `/api/all-properties/{location?}/{type?}` | Paginated approved/unexpired properties with optional filters |
+| GET | `/api/all-buy-sell` | Paginated approved/unexpired buy/sell listings |
 
-### Content resource routes
+Public `GET /api/{module}` and `GET /api/{module}/{id}` routes are also registered for all six modules. Anonymous reads return approved, unexpired content only; owners and admins can read their private listings by ID. Store/update/delete routes for `news`, `offers`, `events`, `jobs`, `properties`, and `buy-sell` require `auth:api`; update/delete additionally enforce owner-or-admin authorization. Every new or edited user listing is pending review.
 
-`Route::resource(...)` is registered for `news`, `offers`, `events`, `jobs`, `properties`, and `buy-sell`. These registrations generate index, create, store, show, edit, update, and destroy routes. A separate `GET /api/news/{filter?}` registration overlaps the news resource routes and should be checked when validating route resolution.
+`PATCH /api/admin/moderation/{type}/{id}` is an authenticated admin endpoint to approve or reject a listing and optionally feature it on home.
 
-The account-user/logout and content resource routes are grouped under `middleware('api')`. This group does **not** explicitly declare `auth:api`. Several controllers directly access the API user's ID, so authentication enforcement needs review before relying on these as protected endpoints.
+### Browser administration routes
 
-### Browser routes
+`GET/POST /login` handle browser authentication; `POST /login` is rate limited. `GET /logout` requires `auth:web`. Dashboard, content CRUD, and moderation routes require both `auth:web` and the `admin` role middleware. `GET /moderation` shows pending listings; `PATCH /moderation/{type}/{id}` approves or rejects them. Laravel registers a health endpoint at `/up`. The root `/` redirect in `routes/web.php` remains commented out.
 
-`GET/POST /login` handle browser authentication. `/dashboard`, `/logout`, and admin content resources use `auth:web`. Laravel registers a health endpoint at `/up`. The root `/` redirect in `routes/web.php` is commented out.
+This is the corrected route inventory inferred from route declarations. `php artisan route:list` was not executable in the current environment and remains required to verify the generated route table and middleware.
 
 ## Database overview
 
@@ -149,7 +160,7 @@ The account-user/logout and content resource routes are grouped under `middlewar
 
 The `Job` model uses `abjobs` for community job listings. The separate `jobs` table is Laravel's queue table.
 
-`DatabaseSeeder::run()` is empty. Permission and admin-user seeders exist separately; the admin seeder creates the `Super Admin`, `Admin`, and `User` roles. Registration assumes the `User` role has already been created. Review the seeders before running them: they contain fixed initial account values and are not written as repeatable upserts.
+`DatabaseSeeder` calls idempotent permission and role seeders. The `Super Admin`, `Admin`, and `User` roles are initialized without fixed demo accounts. To create the initial Super Admin, set `INITIAL_ADMIN_EMAIL` and a unique `INITIAL_ADMIN_PASSWORD` of at least 12 characters in the backend `.env` before running `php artisan db:seed`.
 
 ## Local development setup
 
@@ -181,12 +192,13 @@ Then initialize and start the development services:
 
 ```powershell
 php artisan migrate
+php artisan storage:link
 composer run dev
 ```
 
 `composer run dev` starts the Laravel server, queue listener, and Vite together. Alternatively, run `php artisan serve --host=0.0.0.0 --port=8000` and `npm run dev` in separate terminals when testing from another device.
 
-Before testing signup, initialize the required roles. Review and adapt `PermissionTableSeeder.php` and `CreateAdminUserSeeder.php` for your local environment, then invoke them explicitly if appropriate; `php artisan db:seed` alone will not call them through the current empty `DatabaseSeeder`.
+Configure `MAIL_*` for password-reset delivery. Set `GOOGLE_CLIENT_ID` to the same web OAuth client ID used by the mobile app before enabling Google sign-in. The API deliberately does not return OTP values in responses. `php artisan storage:link` exposes validated profile images stored on Laravel's public disk.
 
 The supplied backend has no `composer.lock`, so the first Composer install resolves dependencies from the version constraints.
 
@@ -224,25 +236,34 @@ For a physical device, use the development machine's reachable LAN address rathe
 
 EAS profiles are defined for `development`, `preview`, and `production`. Development enables a development client with internal distribution; preview and production configure Android APK output. EAS commands require the appropriate account access and signing setup. Builds were not submitted as part of this documentation task.
 
-The existing backend tests are examples rather than coverage of the community features. The example feature test expects `/` to return HTTP 200, while the web routes do not currently define that root route. No frontend test script is declared.
+The backend now includes focused Phase 0 feature tests; no frontend test script is declared.
 
 ## Known integration gaps in this snapshot
 
-These findings come from source inspection and need runtime confirmation where applicable.
+Phase 0 implementation addresses the following source-level gaps; runtime confirmation is still pending.
 
 | Finding | Source and implication |
 | --- | --- |
-| Password endpoints are absent | Frontend calls `/api/password/forgot`, `/api/password/verify`, `/api/password/reset`, and `/api/change-password`; none is registered in the supplied API routes |
-| Google Sign-In endpoint is absent | Login/signup screens call `/api/google-post`, but the backend snapshot does not register it |
-| Profile URL differs | `services/login.ts` calls `/profile`, while the account API exposes `/api/user` |
-| Tags API is absent | `services/createNews.ts` requests `/api/tags`, which is not registered |
+| Password, Google, profile, and tags endpoints | Implemented in Laravel; Google requires `GOOGLE_CLIENT_ID` and OTP delivery requires valid mail configuration |
+| API auth and ownership | Write/account routes now declare `auth:api`; content update/delete policies check owner or admin |
+| Moderation and visibility | Six content tables have moderation/status fields; public feeds only show approved, unexpired listings |
+| Search and home APIs | Unified `/api/search` and `/api/home` handlers are present |
+| Admin panel authorization | Admin browser routes now require an admin role and include a pending-review queue |
+| Runtime verification | PHP and Composer are not available in the current environment, and backend `vendor/` dependencies are absent; Pest, migrations, and `route:list` have not run |
 | Signup helper reads the body twice | `services/signup.ts` calls `response.json()` twice on a successful response |
-| A news update helper uses an unmatched URL | `services/news.ts` includes `PUT /api/news/{id}/edit`; the resource update path is `/api/news/{id}` |
-| API authentication is not explicit in route group | The content routes declare `api` middleware rather than `auth:api`, despite controllers expecting an authenticated user |
-| Initial role setup is manual | Registration assigns `User`, but the default database seeder does not initialize roles |
 | Existing READMEs are framework templates | The frontend README mentions `reset-project`, but that script is absent from `package.json` |
 
 The folders represent different named source snapshots. Missing endpoints may exist elsewhere or in a deployed version; this document makes no claim about those versions.
+
+## Phase 0 implementation status
+
+Implemented: API route separation and auth/rate limits; owner/admin content authorization; approval-gated public reads and pending-on-create/edit behavior; additive content/profile/OTP migration; OTP email reset, password change, Google token verification, profile, tags, unified search and home endpoints; admin-only moderation queue/API; idempotent seeders without hard-coded demo credentials; and the Expo profile service URL correction.
+
+Tests added in `tests/Feature/ApiPhaseZeroTest.php` cover unauthenticated writes, ownership, pending submissions, approved-only feeds, admin moderation, search/home, OTP delivery, and login throttling. They were not executed because this machine has neither PHP nor Composer available and the backend has no installed `vendor/` directory. Consequently, the migration, Pest tests, and exact `php artisan route:list` output are unverified.
+
+Assumptions: old news explicitly marked approved/published is retained as approved during migration; other pre-existing listings default to pending until reviewed. Email OTP delivery depends on local mail configuration. Google sign-in remains disabled until `GOOGLE_CLIENT_ID` is configured. No frontend redesign or later delivery phase was started.
+
+Next step: install PHP 8.2+ and Composer, install backend dependencies, then run `php artisan migrate`, `php artisan route:list`, and `composer run test`; address any runtime/test failures before moving to Phase 1.
 
 ## Suggested manual validation after setup
 
@@ -252,8 +273,8 @@ The folders represent different named source snapshots. Missing endpoints may ex
 4. Create, view, edit, and delete a listing for each module, including image handling where supported.
 5. Confirm user-specific listing visibility and ownership checks with two separate test accounts.
 6. Validate admin login and content management independently from API login.
-7. Resolve the missing account endpoints before testing password and Google Sign-In flows end to end.
+7. Configure Google and mail credentials before testing those provider-backed account flows end to end.
 
 ## Documentation scope
 
-This overview was prepared from manifests, routes, authentication code, frontend services and screens, models, migrations, seeders, and configuration files. No application code was changed, and no database or deployed service was modified. Installation and runtime behavior remain unverified.
+This overview and the Phase 0 source changes were prepared from manifests, routes, authentication code, frontend services and screens, models, migrations, seeders, and configuration files. No database or deployed service was modified. Installation and runtime behavior remain unverified.

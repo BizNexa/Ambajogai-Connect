@@ -10,6 +10,8 @@ use App\Http\Requests\Api\PropertieUpdateRequest;
 use App\Http\Resources\PropertiesResource;
 use Illuminate\Support\Str;
 use App\Models\PropertyImages;
+use Illuminate\Support\Facades\Gate;
+use App\Support\ContentVisibility;
 
 class PropertiesController extends Controller
 {
@@ -18,9 +20,7 @@ class PropertiesController extends Controller
      */
     public function index()
     {
-        $user_id = auth('api')->user()->id;
-        $properties = Properties::query();
-        $properties = $properties->where('user_id', $user_id)->get();
+        $properties = ContentVisibility::published(Properties::query())->latest()->paginate(20);
 
         return PropertiesResource::collection($properties);
     }
@@ -33,7 +33,9 @@ class PropertiesController extends Controller
         $user_id = auth('api')->user()->id;
         $properties = new Properties();
         $properties->user_id = $user_id;
+        $properties->status = 'pending';
         $properties->title = $request->input('title');
+        $properties->slug = Str::slug($properties->title);
         $properties->full_location = $request->input('full_location');
         $properties->properties_type = $request->input('properties_type');
         $properties->city = $request->input('city');
@@ -71,7 +73,9 @@ class PropertiesController extends Controller
      */
     public function show($id)
     {
-        $properties = Properties::where('id', $id)->first();
+        $properties = Properties::findOrFail($id);
+        Gate::authorize('view', $properties);
+        $properties->increment('views_count');
         return new PropertiesResource($properties);
     }
 
@@ -89,10 +93,10 @@ class PropertiesController extends Controller
      */
     public function update(PropertieUpdateRequest $request, $id)
     {
-        $properties = Properties::where('id', $id)->first();
-        $user_id = auth('api')->user()->id;
-        $properties->user_id = $user_id;
+        $properties = Properties::findOrFail($id);
+        Gate::authorize('update', $properties);
         $properties->title = $request->input('title');
+        $properties->slug = Str::slug($properties->title);
         $properties->full_location = $request->input('full_location');
         $properties->properties_type = $request->input('properties_type');
         $properties->city = $request->input('city');
@@ -101,6 +105,7 @@ class PropertiesController extends Controller
         $properties->landmark = $request->input('landmark');
         $properties->contact_no = $request->input('contact_no');
         $properties->description = $request->input('description');
+        ContentVisibility::submitForReview($properties);
         $properties->save();
 
         if ($request->image) {
@@ -131,7 +136,8 @@ class PropertiesController extends Controller
      */
     public function destroy($id)
     {
-        $properties = Properties::where('id', $id)->first();
+        $properties = Properties::findOrFail($id);
+        Gate::authorize('delete', $properties);
         $properties->delete();
         $message = 'Property Deleted';
         return response()->json(['message' => $message], 204);
@@ -141,14 +147,14 @@ class PropertiesController extends Controller
     public function allProperties($location = null, $type = null)
     {
 
-        $properties = Properties::query();
+        $properties = ContentVisibility::published(Properties::query());
         if ($location) {
             $properties = $properties->where('city', $location);
         }
         if ($type) {
             $properties = $properties->where('properties_type', $type);
         }
-        $properties = $properties->get();
+        $properties = $properties->latest()->paginate(20);
         return PropertiesResource::collection($properties);
     }
 }

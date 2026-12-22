@@ -12,6 +12,8 @@ use Tymon\JWTAuth\Contracts\JWTSubject;
 
 class User extends Authenticatable implements JWTSubject
 {
+    protected $guard_name = 'web';
+
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable,  HasRoles;
 
@@ -24,6 +26,7 @@ class User extends Authenticatable implements JWTSubject
         'name',
         'email',
         'password',
+        'profile_image',
     ];
 
     /**
