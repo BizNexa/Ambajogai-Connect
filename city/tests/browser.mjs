@@ -12,7 +12,7 @@ async function main(){
  console.log=(k,v)=>{if(k==='Local OTP')codes.push(v);else original(k,v)}
  const server=createServer(async(req,res)=>{
   try{
-   if(['/city.css','/city.jpg','/client.js'].includes(req.url)||/^\/assets\/[a-z0-9-]+\.(?:jpg|svg|png|webp)$/i.test(req.url)){
+   if(['/city.css','/city.jpg','/client.js','/firebase-auth.js'].includes(req.url)||/^\/assets\/[a-z0-9-]+\.(?:jpg|svg|png|webp)$/i.test(req.url)){
     const mime=req.url.endsWith('css')?'text/css':req.url.endsWith('js')?'text/javascript':req.url.endsWith('svg')?'image/svg+xml':req.url.endsWith('png')?'image/png':req.url.endsWith('webp')?'image/webp':'image/jpeg'
     res.setHeader('content-type',mime)
     res.end(readFileSync('public'+req.url));return

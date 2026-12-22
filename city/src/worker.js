@@ -1,7 +1,7 @@
 import {one,rows,run,statement,assert,now,log,limit,uid} from './auth.js'
 import {modules,profiles,spec,labels,choices,numeric,links,canPost,canReview,oldRecord,allowed,dateValue} from './domain.js'
 import {context,h,input,hidden,opt,list,btn,field,form,link,optionPairs,stages,actions} from './view.js'
-import {identity,send,verify,local} from './auth.js'
+import {identity,send,verify,sendEmailOtp,verifyEmailOtp,loginWithFirebaseGoogle,local} from './auth.js'
 import {change,submit} from './domain.js'
 import {home,detail,browse,metric} from './public.js'
 import {editor,account} from './personal.js'
@@ -23,10 +23,19 @@ async function post(c,req,k){
  const {u,e,L,url,t,layout}=c
  assert(req.headers.get('origin')===url.origin,403)
  const max=k==='submit'?24*1024*1024:k==='manage'?1200000:64000
- if(!['send','verify'].includes(k))assert(u,401)
+ if(!['send','verify','send-email','verify-email','auth'].includes(k))assert(u,401)
  const formData=await boundedForm(req,max)
  const f=Object.fromEntries([...formData].filter(([k,v])=>typeof v==='string'))
  const dev=local(e,url)
+ if(k==='auth'){
+  assert(url.pathname.endsWith('/auth/google'),404)
+  return redirect(L+'/account',cookie(await loginWithFirebaseGoogle(e,f,req),dev))
+ }
+ if(k==='send-email'){
+  await sendEmailOtp(e,req,f)
+  return layout('Email OTP',`<section class="paper paper-narrow"><div class="auth-steps"><div class="auth-step"><b>1</b>${t('Email|ईमेल')}</div><div class="auth-step active"><b>2</b>${t('Verify OTP|ओटीपी तपासा')}</div></div><h1>${t('Check your email|तुमचा ईमेल तपासा')}</h1><p>${t('Enter the 6-digit verification code we sent. It expires in 5 minutes.|आम्ही पाठवलेला ६ अंकी कोड टाका. तो ५ मिनिटे वैध आहे.')}</p>${form(L+'/verify-email',hidden('email',String(f.email||'').trim().toLowerCase())+field(t('Six-digit code|सहा अंकी कोड'),input('code','','text','autocomplete="one-time-code" pattern="[0-9]{6}" inputmode="numeric" required placeholder="000000"'))+btn(t('Verify|तपासा'),'','','btn btn-block'))}<div class="row">${link(L+'/login',t('Request another code|नवीन कोड मागवा'),'section-link')}</div></section>`)
+ }
+ if(k==='verify-email')return redirect(L+'/account',cookie(await verifyEmailOtp(e,f,req),dev))
  if(k==='send'){
   await send(e,req,f)
   return layout('OTP',`<section class="paper paper-narrow"><div class="auth-steps"><div class="auth-step"><b>1</b>${t('Mobile|मोबाइल')}</div><div class="auth-step active"><b>2</b>${t('Verify OTP|ओटीपी तपासा')}</div></div><h1>${t('Verify your mobile|मोबाइल तपासा')}</h1><p>${t('The code expires in 5 minutes.|कोड ५ मिनिटे वैध आहे.')}</p>${form(L+'/verify',hidden('phone',f.phone)+field(t('Six-digit code|सहा अंकी कोड'),input('code','','text','autocomplete="one-time-code" pattern="[0-9]{6}" inputmode="numeric" required placeholder="000000"'))+btn(t('Verify|तपासा'),'','','btn btn-block'))}<div class="row">${link(L+'/login',t('Request another code|नवीन कोड मागवा'),'section-link')}</div></section>`)
@@ -114,7 +123,20 @@ async function route(req,e){
  }
  if(k==='login'){
   const title=t('Sign in or register|लॉग इन किंवा नोंदणी')
-  return layout(title,`<article class="paper paper-narrow"><div class="auth-steps"><div class="auth-step active"><b>1</b>${t('Mobile|मोबाइल')}</div><div class="auth-step"><b>2</b>${t('Verify OTP|ओटीपी तपासा')}</div></div><h1>${title}</h1><p>${t('One verified Indian mobile creates your Ambajogai.com account — no password needed.|एका तपासलेल्या मोबाइल क्रमांकाने तुमचे खाते तयार होते — पासवर्डची गरज नाही.')}</p>${form(L+'/send',field(t('Indian mobile number (+91)|मोबाइल क्रमांक (+९१)'),input('phone','','tel','pattern="[6-9][0-9]{9}" required autocomplete="tel-national" maxlength="10" placeholder="98XXXXXXXX"'))+(local(e,url)?'<p class="review-notice">Development · Check the local terminal for your code.</p>':`<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script><div class="cf-turnstile" data-sitekey="${h(e.TURNSTILE_SITE)}" data-action="login"></div>`)+btn(t('Send OTP|कोड पाठवा'),'','','btn btn-block'))}<div class="auth-privacy-note"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></svg><span>${t('Your sign-in mobile number stays strictly private. It is used only for account security and moderation.|तुमचा लॉग इन क्रमांक नेहमी खाजगी राहतो. तो केवळ सुरक्षितता आणि तपासणीसाठी वापरला जातो.')}</span></div><p class="row">${link(L+'/privacy',t(footer.privacy),'section-link')} · ${link(L+'/terms',t(footer.terms),'section-link')}</p></article>`)
+  const fbReady=Boolean(e.FIREBASE_API_KEY&&e.FIREBASE_AUTH_DOMAIN&&e.FIREBASE_PROJECT_ID)
+  const dev=local(e,url)
+  const emailConfigured=Boolean(dev||(e.EMAIL_PROVIDER==='resend'&&e.RESEND_KEY&&e.EMAIL_FROM)||(e.EMAIL_PROVIDER==='brevo'&&e.BREVO_KEY&&e.EMAIL_FROM))
+  const googleBlock=fbReady
+    ? `<button type="button" class="btn btn-google btn-block" data-firebase-google data-api-key="${h(e.FIREBASE_API_KEY)}" data-auth-domain="${h(e.FIREBASE_AUTH_DOMAIN)}" data-project-id="${h(e.FIREBASE_PROJECT_ID)}">${t('Continue with Google|Google सह सुरू ठेवा')}</button><p class="auth-status" data-google-status hidden role="status"></p><script type="module" src="/firebase-auth.js"></script>`
+    : `<p class="review-notice">${t('Google Sign-In activates once Firebase web config keys are added.|Firebase वेब कॉन्फिगरेशन जोडल्यानंतर Google लॉग इन सुरू होईल.')}</p>`
+  const emailBlock=emailConfigured
+    ? `<div class="auth-divider">${t('or email OTP|किंवा ईमेल OTP')}</div>${form(L+'/send-email',field(t('Email address|ईमेल पत्ता'),input('email','','email','required autocomplete="email" maxlength="120" placeholder="you@example.com"'))+(!dev&&e.TURNSTILE_SITE&&e.TURNSTILE_SECRET?`<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script><div class="cf-turnstile" data-sitekey="${h(e.TURNSTILE_SITE)}" data-action="login"></div>`:'')+btn(t('Send Email OTP|ईमेलवर कोड पाठवा'),'','','btn btn-gold-outline btn-block'))}`
+    : ''
+  const smsShow=dev||Boolean(e.SMS_PROVIDER==='msg91'&&e.MSG91_KEY&&e.MSG91_TEMPLATE)
+  const smsBlock=smsShow
+    ? `<details class="auth-alt-toggle"${dev?' open':''}><summary>${t('Or sign in with Indian mobile (+91 SMS OTP)|किंवा मोबाइल क्रमांकाने लॉग इन (+९१ SMS OTP)')}</summary>${form(L+'/send',field(t('Indian mobile number (+91)|मोबाइल क्रमांक (+९१)'),input('phone','','tel','pattern="[6-9][0-9]{9}" required autocomplete="tel-national" maxlength="10" placeholder="98XXXXXXXX"'))+(dev?'<p class="review-notice">Development · Check the local terminal for your code.</p>':`<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script><div class="cf-turnstile" data-sitekey="${h(e.TURNSTILE_SITE)}" data-action="login"></div>`)+btn(t('Send OTP|कोड पाठवा'),'','','btn btn-block'))}</details>`
+    : ''
+  return layout(title,`<article class="paper paper-narrow"><div class="auth-steps"><div class="auth-step active"><b>1</b>${t('Sign in|लॉग इन')}</div><div class="auth-step"><b>2</b>${t('Account ready|खाते तयार')}</div></div><h1>${title}</h1><p>${t('Free, passwordless sign-in for Ambajogai residents and businesses.|अंबाजोगाई रहिवासी आणि व्यवसायांसाठी मोफत, पासवर्डशिवाय लॉग इन.')}</p>${googleBlock}${emailBlock}${smsBlock}<div class="auth-privacy-note"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></svg><span>${t('Your sign-in email and phone number stay strictly private. They are used only for account security and moderation.|तुमचा लॉग इन ईमेल व मोबाइल क्रमांक नेहमी खाजगी राहतात.')}</span></div><p class="row">${link(L+'/privacy',t(footer.privacy),'section-link')} · ${link(L+'/terms',t(footer.terms),'section-link')}</p></article>`)
  }
  if(Object.hasOwn(footer,k)){
   const contact=e.PUBLIC_CONTACT?link('mailto:'+e.PUBLIC_CONTACT,e.PUBLIC_CONTACT,'btn btn-gold-outline btn-sm'):link(L+'/report',t('Contact moderation|व्यवस्थापकांना कळवा'),'btn btn-gold-outline btn-sm')
@@ -145,9 +167,13 @@ async function handle(req,e){
  headers.set('Permissions-Policy','camera=(), microphone=(), geolocation=()')
  headers.set('Referrer-Policy','same-origin')
  const development=local(e,new URL(req.url))
- const scripts=development?"script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com":"script-src 'self' https://challenges.cloudflare.com"
- const connections=development?"connect-src 'self' ws://127.0.0.1:* ws://localhost:* https://challenges.cloudflare.com":"connect-src 'self' https://challenges.cloudflare.com"
- headers.set('Content-Security-Policy',`default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; ${scripts}; frame-src https://challenges.cloudflare.com; ${connections}`)
+ const fb=Boolean(e.FIREBASE_API_KEY&&e.FIREBASE_AUTH_DOMAIN&&e.FIREBASE_PROJECT_ID)
+ const fbScripts=fb?' https://www.gstatic.com https://apis.google.com':''
+ const fbConnect=fb?` https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://${e.FIREBASE_AUTH_DOMAIN}`:''
+ const fbFrames=fb?` https://${e.FIREBASE_AUTH_DOMAIN} https://accounts.google.com`:''
+ const scripts=development?`script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com${fbScripts}`:`script-src 'self' https://challenges.cloudflare.com${fbScripts}`
+ const connections=development?`connect-src 'self' ws://127.0.0.1:* ws://localhost:* https://challenges.cloudflare.com${fbConnect}`:`connect-src 'self' https://challenges.cloudflare.com${fbConnect}`
+ headers.set('Content-Security-Policy',`default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; ${scripts}; frame-src https://challenges.cloudflare.com${fbFrames}; ${connections}`)
  return new Response(req.method==='HEAD'?null:res.body,{status:res.status,headers})
 }
 

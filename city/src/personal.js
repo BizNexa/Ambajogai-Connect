@@ -158,8 +158,8 @@ async function account(c) {
     `<div class="row"><h1>${title}</h1>${link(L + '/post', '＋ ' + t('Post an ad|जाहिरात द्या'), 'btn btn-sm')}${form(L + '/logout', btn(t('Sign out|लॉग आउट'), '', '', 'btn btn-ghost btn-sm'))}</div>` +
     `<div class="panel profile-card">
       <div class="profile-meta">
-        <span class="badge badge-verified">${svgIcon('check', 13)} ${t('Mobile confirmed|मोबाइल तपासला')}</span>
-        <strong>${h(u.phone)}</strong>
+        <span class="badge badge-verified">${svgIcon('check', 13)} ${u.email && !/^[6-9]\d{9}$/.test(u.phone) ? t('Email confirmed|ईमेल तपासला') : t('Mobile confirmed|मोबाइल तपासला')}</span>
+        <strong>${h(/^[6-9]\d{9}$/.test(u.phone) ? u.phone : u.email || '—')}</strong>
         <span class="badge badge-gold">${u.has('business') ? t('Business|व्यवसाय') : t('Citizen|नागरिक')}</span>
       </div>
       ${form(L + '/profile', input('name', u.name, 'text', 'placeholder="Name / नाव" maxlength="70" required') + btn(t('Save name|नाव जतन करा'), '', '', 'btn btn-sm'), 'class="row"')}

@@ -88,7 +88,7 @@ async function cleanup(e){
  }
 }
 async function maintenance(e){
- await e.DB.batch(['DELETE FROM sessions WHERE expires<=unixepoch()','DELETE FROM otp WHERE expires<=unixepoch()','DELETE FROM budget WHERE expires<=unixepoch()',`INSERT OR IGNORE INTO notices(uid,post,message) SELECT owner,id,'Expiring soon / मुदत लवकरच संपेल '||ends FROM posts WHERE status='published' AND ends BETWEEN unixepoch() AND unixepoch()+86400`,`UPDATE posts SET version=version+1,status='expired',reason='Automatic expiry',actor=owner,updated=unixepoch() WHERE id IN (SELECT id FROM posts WHERE status='published' AND ends<=unixepoch() LIMIT 100)`].map(sql=>e.DB.prepare(sql)))
+ await e.DB.batch(['DELETE FROM sessions WHERE expires<=unixepoch()','DELETE FROM otp WHERE expires<=unixepoch()','DELETE FROM email_otp WHERE expires<=unixepoch()','DELETE FROM budget WHERE expires<=unixepoch()',`INSERT OR IGNORE INTO notices(uid,post,message) SELECT owner,id,'Expiring soon / मुदत लवकरच संपेल '||ends FROM posts WHERE status='published' AND ends BETWEEN unixepoch() AND unixepoch()+86400`,`UPDATE posts SET version=version+1,status='expired',reason='Automatic expiry',actor=owner,updated=unixepoch() WHERE id IN (SELECT id FROM posts WHERE status='published' AND ends<=unixepoch() LIMIT 100)`].map(sql=>e.DB.prepare(sql)))
  if(e.MAINTENANCE)await e.MAINTENANCE.send({task:'cleanup'})
  else await cleanup(e)
 }

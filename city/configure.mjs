@@ -11,7 +11,20 @@ assert(uuid.test(env.D1_ID)&&uuid.test(env.OTHER_D1_ID)&&env.D1_ID!==env.OTHER_D
 assert(env.TURNSTILE_SITE&&env.PUBLIC_CONTACT&&/^[-+.\w]+@[-.\w]+$/.test(env.PUBLIC_CONTACT),'Public widget and contact required')
 config.name=name
 config.workers_dev=!prod
-config.vars={MODE:mode,SMS_PROVIDER:'msg91',SMS_DAILY_LIMIT:prod?'500':'25',TURNSTILE_SITE:env.TURNSTILE_SITE,PUBLIC_CONTACT:env.PUBLIC_CONTACT,SEARCH_CONSOLE:env.SEARCH_CONSOLE||''}
+config.vars={
+ MODE:mode,
+ SMS_PROVIDER:env.SMS_PROVIDER||'msg91',
+ SMS_DAILY_LIMIT:prod?'500':'25',
+ EMAIL_PROVIDER:env.EMAIL_PROVIDER||'',
+ EMAIL_FROM:env.EMAIL_FROM||'',
+ EMAIL_DAILY_LIMIT:env.EMAIL_DAILY_LIMIT||'250',
+ FIREBASE_API_KEY:env.FIREBASE_API_KEY||'',
+ FIREBASE_AUTH_DOMAIN:env.FIREBASE_AUTH_DOMAIN||'',
+ FIREBASE_PROJECT_ID:env.FIREBASE_PROJECT_ID||'',
+ TURNSTILE_SITE:env.TURNSTILE_SITE,
+ PUBLIC_CONTACT:env.PUBLIC_CONTACT,
+ SEARCH_CONSOLE:env.SEARCH_CONSOLE||''
+}
 config.d1_databases=[{binding:'DB',database_id:env.D1_ID,database_name:name}]
 config.r2_buckets=[{binding:'MEDIA',bucket_name:name+'-media'}]
 config.queues={producers:[{binding:'MAINTENANCE',queue:name+'-maintenance'}],consumers:[{queue:name+'-maintenance',max_batch_size:5,max_retries:3,dead_letter_queue:name+'-failed'}]}
