@@ -39,6 +39,17 @@ const ICON_PATHS = {
   alert: 'M12 3L2 20h20L12 3zm0 6v5m0 3h.01',
   spark: 'M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z',
   clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5v5l3 3',
+  pin: 'M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11zm0-8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  heart: 'M12 20.5s-7.5-4.7-9.2-9A5.2 5.2 0 0 1 12 6.8a5.2 5.2 0 0 1 9.2 4.7c-1.7 4.3-9.2 9-9.2 9z',
+  sliders: 'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4',
+  sun: 'M12 4V2m0 20v-2M4.9 4.9L3.5 3.5m17 17l-1.4-1.4M4 12H2m20 0h-2M4.9 19.1l-1.4 1.4M20.5 3.5l-1.4 1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
+  moon: 'M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a7 7 0 1 0 11 11z',
+  map: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zm6-2v14m6-12v14',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-8 9v-1a6 6 0 0 1 12 0v1',
+  close: 'M6 6l12 12M18 6L6 18',
+  chevronL: 'M15 6l-6 6 6 6',
+  chevronR: 'M9 6l6 6-6 6',
+  expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
 }
 
 const MODULE_IMAGES = {
@@ -60,6 +71,35 @@ const MODULE_IMAGES = {
 
 const svgIcon = (name, size = 20, cls = '') =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${cls ? ` class="${cls}"` : ''}><path d="${ICON_PATHS[name] || ICON_PATHS.spark}"/></svg>`
+
+const relTime = (unix, mr) => {
+  if (!unix) return ''
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - Number(unix))
+  if (diff < 3600) return mr ? 'आत्ताच' : 'Just now'
+  if (diff < 86400) return mr ? 'आज' : 'Today'
+  const days = Math.floor(diff / 86400)
+  if (days === 1) return mr ? 'काल' : 'Yesterday'
+  if (days < 30) return mr ? `${days} दिवसांपूर्वी` : `${days}d ago`
+  return dateValue(unix).slice(0, 10)
+}
+
+const endsIn = (unix, mr) => {
+  if (!unix) return ''
+  const diff = Number(unix) - Math.floor(Date.now() / 1000)
+  if (diff <= 0) return mr ? 'मुदत संपली' : 'Ended'
+  const days = Math.ceil(diff / 86400)
+  if (days <= 1) return mr ? 'आज शेवट' : 'Ends today'
+  if (days <= 14) return mr ? `${days} दिवसांत संपते` : `${days}d left`
+  return (mr ? 'मुदत: ' : 'Ends ') + dateValue(unix).slice(0, 10)
+}
+
+const fmtShortMoney = n => {
+  const num = Number(n)
+  if (Number.isNaN(num)) return ''
+  if (num >= 10000000) return '₹' + (num / 10000000).toFixed(num % 10000000 === 0 ? 0 : 2) + ' Cr'
+  if (num >= 100000) return '₹' + (num / 100000).toFixed(num % 100000 === 0 ? 0 : 2) + ' L'
+  return '₹' + num.toLocaleString('en-IN')
+}
 
 function catalogView(c, items = []) {
   if (!Array.isArray(items) || !items.length) return ''
@@ -103,6 +143,49 @@ const actions = {
   sold: 'Mark sold|विकले',
   suspended: 'Suspend|निलंबित करा',
   pending: 'Reopen|पुन्हा उघडा',
+}
+
+const TERM_LABELS = {
+  Sale: 'Sale|विक्री', Rent: 'Rent|भाडे', Lease: 'Lease|करार',
+  Fixed: 'Fixed|ठरलेली', Negotiable: 'Negotiable|बोलणी',
+  New: 'New|नवीन', Used: 'Used|वापरलेले', Refurbished: 'Refurbished|दुरुस्त',
+}
+
+function cardSpecs(p, d, mr, t, money) {
+  const pills = []
+  if (p.module === 'property') {
+    if (d.terms) pills.push(t(TERM_LABELS[d.terms] || d.terms))
+    if (d.beds) pills.push(`${d.beds} BHK`)
+    if (d.size) pills.push(`${d.size} ${d.unit || 'sq ft'}`)
+    if (d.seller) pills.push(d.seller)
+  } else if (p.module === 'market') {
+    if (d.condition) pills.push(t(TERM_LABELS[d.condition] || d.condition))
+    if (d.terms) pills.push(t(TERM_LABELS[d.terms] || d.terms))
+  } else if (p.module === 'jobs') {
+    if (d.employment) pills.push(d.employment)
+    if (d.qualification) pills.push(d.qualification)
+    pills.push(t('No fees|शुल्क नाही'))
+  } else if (p.module === 'food') {
+    if (d.cuisine) pills.push(d.cuisine)
+    if (d.hours) pills.push(d.hours)
+  } else if (p.module === 'offers' && p.ends) {
+    pills.push(endsIn(p.ends, mr))
+  } else if (['business', 'services', 'healthcare', 'education', 'travel'].includes(p.module) && d.hours) {
+    pills.push(d.hours)
+  } else if (p.module === 'events' && p.starts) {
+    pills.push(dateValue(p.starts).slice(0, 10))
+  }
+  return pills.slice(0, 3)
+}
+
+function cardPriceText(p, d, mr, money) {
+  if (p.module === 'jobs' && p.price != null) {
+    const min = fmtShortMoney(p.price)
+    const max = d.salaryMax ? '–' + fmtShortMoney(d.salaryMax) : ''
+    return `${min}${max}${mr ? '/महिना' : '/mo'}`
+  }
+  if (p.price == null) return ''
+  return p.price >= 100000 && p.module === 'property' ? fmtShortMoney(p.price) : money(p.price)
 }
 
 function context(e, url, u, lang) {
@@ -153,7 +236,7 @@ function context(e, url, u, lang) {
     link(L + '/search', t('Explore all listings|सर्व जाहिराती पहा'), currentSeg === 'search' ? 'current' : '') +
     nav.map(k => link(L + '/' + k, mod(k), currentSeg === k ? 'current' : '')).join('')
 
-  function layout(title, body, meta = {}) {
+  async function layout(title, body, meta = {}) {
     const origin = e.MODE === 'production' ? 'https://ambajogai.com' : url.origin
     const canonical = origin + url.pathname + (Number(q.page) > 1 ? '?page=' + Number(q.page) : '')
     const other = (mr ? '/en' : '/mr') + url.pathname.slice(3)
@@ -163,6 +246,8 @@ function context(e, url, u, lang) {
     const enAlt = origin + '/en' + url.pathname.slice(3)
     const mrAlt = origin + '/mr' + url.pathname.slice(3)
     const isHome = !!meta.home
+    const isDetail = !!meta.detail
+    const locOptions = await places()
 
     return new Response(`<!doctype html>
 <html lang="${lang}">
@@ -192,7 +277,7 @@ function context(e, url, u, lang) {
   <link href="/city.css" rel="stylesheet">
   <script src="/client.js" defer></script>
 </head>
-<body>
+<body${isDetail ? ' class="has-detail-bar"' : ''}>
   <a class="skip-link" href="#main">${t('Skip to content|मुख्य मजकुरावर जा')}</a>
   <header class="site-header">
     <div class="wrap header-bar">
@@ -200,6 +285,13 @@ function context(e, url, u, lang) {
         <img class="brand-mark" src="/assets/mark.svg" alt="" width="38" height="38">
         <span class="brand-text"><strong>AMBAJOGAI</strong><small>${t('CITY ECOSYSTEM|आपलं शहर')}</small></span>
       </a>
+      <label class="loc-picker" aria-label="${t('Select area|परिसर निवडा')}">
+        ${svgIcon('pin', 14)}
+        <select data-loc-picker data-search-url="${L}/search">
+          <option value="">${t('All areas|सर्व परिसर')}</option>
+          ${locOptions.map(([id, label]) => opt(id, label, q.location)).join('')}
+        </select>
+      </label>
       <nav class="primary-nav" aria-label="${t('Main navigation|मुख्य नेव्हिगेशन')}">
         ${topNavItems.map(([k, label]) => link(L + '/' + k, t(label), currentSeg === k ? 'current' : '')).join('')}
         <button class="menu-toggle" type="button" data-menu-toggle aria-controls="site-drawer" aria-expanded="false">
@@ -208,6 +300,10 @@ function context(e, url, u, lang) {
         </button>
       </nav>
       <div class="header-tools">
+        <button class="icon-pill" type="button" data-theme-toggle aria-label="${t('Switch light or dark theme|गडद किंवा उजळ थीम बदला')}" title="${t('Daylight / Dark theme|उजळ / गडद थीम')}">
+          <span class="theme-icon-sun">${svgIcon('sun', 16)}</span>
+          <span class="theme-icon-moon">${svgIcon('moon', 16)}</span>
+        </button>
         ${link(other + url.search, mr ? 'English' : 'मराठी', 'lang-pill')}
         ${u?.can('manage') ? link(L + '/admin?tab=analytics', t('Admin dashboard|प्रशासन डॅशबोर्ड'), 'header-link') : ''}
         ${accountLink}
@@ -281,13 +377,13 @@ function context(e, url, u, lang) {
     </div>
   </footer>
 
-  <nav class="mobile-bottom-nav" aria-label="${t('Quick navigation|जलद नेव्हिगेशन')}">
+  ${isDetail && meta.stickyBar ? meta.stickyBar : `<nav class="mobile-bottom-nav" aria-label="${t('Quick navigation|जलद नेव्हिगेशन')}">
     <a href="${L}"${isHome ? ' class="current"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5M5 9v12h14V9M9 21v-7h6v7"/></svg>${t('Home|मुख्यपृष्ठ')}</a>
     <a href="${L}/search"${currentSeg === 'search' ? ' class="current"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>${t('Explore|शोधा')}</a>
     <a class="mobile-post" href="${L}/post"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>${t('Post|जाहिरात')}</a>
     <a href="${L}${u ? '/account' : '/login'}"${['account', 'login'].includes(currentSeg) ? ' class="current"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2z"/></svg>${t('Account|खाते')}</a>
     <button type="button" data-menu-toggle aria-controls="site-drawer" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>${t('More|अधिक')}</button>
-  </nav>
+  </nav>`}
 </body>
 </html>`, {
       headers: {
@@ -297,7 +393,7 @@ function context(e, url, u, lang) {
     })
   }
 
-  function cards(items) {
+  function cards(items, opts = {}) {
     if (!items.length) {
       return `<div class="empty">
         <h3>${t('No matching listings yet|अद्याप जुळणाऱ्या जाहिराती नाहीत')}</h3>
@@ -308,38 +404,43 @@ function context(e, url, u, lang) {
         </div>
       </div>`
     }
-    return `<div class="grid">${items.map(p => {
+    const gridCls = opts.compact ? 'grid grid-compact' : 'grid'
+    return `<div class="${gridCls}">${items.map(p => {
       const d = JSON.parse(p.details)
       const img = d.images?.[0]
       const parent = (mr && p.parentTitleMr) || p.parentTitle
       const isAd = p.module === 'ads'
-      const priceText = money(p.price)
-      const expiry = p.ends ? dateValue(p.ends).replace('T', ' ') + ' IST' : ''
-      const excerpt = (mr && d.bodyMr || p.body || '').slice(0, 115)
-      return `<article class="card">
-        <a class="card-main" href="${href(p)}">
-          <div class="card-media">
+      const isOffer = p.module === 'offers'
+      const priceText = cardPriceText(p, d, mr, money)
+      const specs = cardSpecs(p, d, mr, t, money)
+      const fresh = relTime(p.updated, mr)
+      return `<article class="card${isOffer ? ' card-offer' : ''}" data-module="${h(p.module)}">
+        <div class="card-media">
+          <a class="card-media-link" href="${href(p)}" tabindex="-1" aria-hidden="true">
             ${img
               ? `<img src="/media/${img}/small" alt="" loading="lazy" decoding="async">`
               : `<div class="card-media-placeholder">${svgIcon(p.module, 30)}<span>${h(mod(p.module))}</span></div>`}
-            <div class="card-overlay-badges">
-              <span class="badge ${isAd ? 'badge-sponsored' : 'badge-module'}">${h(isAd ? t('Sponsored · Ad|प्रायोजित · जाहिरात') : mod(p.module))}</span>
-              ${p.verified ? `<span class="badge badge-verified">${svgIcon('check', 12)} ${t('Verified|पडताळणी')}</span>` : ''}
-            </div>
+          </a>
+          <div class="card-overlay-badges">
+            <span class="badge ${isAd ? 'badge-sponsored' : isOffer ? 'badge-deal' : 'badge-module'}">${h(isAd ? t('Sponsored · Ad|प्रायोजित · जाहिरात') : mod(p.module))}</span>
+            <button class="heart-btn" type="button" data-save-card="${h(p.id)}" data-save-title="${h(name(p))}" aria-pressed="false" aria-label="${t('Save listing|जतन करा')}">${svgIcon('heart', 15)}</button>
           </div>
+          ${p.verified ? `<span class="badge badge-verified card-verified-pin">${svgIcon('check', 11)} ${t('Verified|पडताळणी')}</span>` : ''}
+        </div>
+        <a class="card-main" href="${href(p)}">
           <div class="card-body">
-            <div class="card-meta">${h(mr ? p.areamr : p.area)}${p.cat ? ' · ' + h(mr ? p.catmr : p.cat) : ''}</div>
+            ${priceText ? `<div class="card-price-top">${h(priceText)}</div>` : ''}
             <h3>${h(name(p))}</h3>
             ${parent ? `<div class="card-parent">${h(parent)}</div>` : ''}
-            <p class="card-excerpt">${h(excerpt)}</p>
-            ${(priceText || expiry) ? `<div class="card-foot">
-              ${priceText ? `<span class="card-price">${priceText}</span>` : '<span></span>'}
-              ${expiry ? `<span class="card-expiry">${t('Ends|शेवट')}: ${h(expiry.slice(0, 10))}</span>` : ''}
-            </div>` : ''}
+            ${specs.length ? `<div class="spec-pills">${specs.map(s => `<span class="spec-pill">${h(s)}</span>`).join('')}</div>` : ''}
+            <div class="card-foot">
+              <span class="card-loc">${svgIcon('pin', 12)} ${h(mr ? p.areamr : p.area)}</span>
+              ${fresh ? `<span class="card-expiry">${h(fresh)}</span>` : ''}
+            </div>
           </div>
         </a>
         ${d.contact ? `<div class="card-actions">
-          <a href="${h('tel:+91' + d.contact)}">${svgIcon('phone', 15)} ${t('Call|फोन करा')}</a>
+          <a href="${h('tel:+91' + d.contact)}">${svgIcon('phone', 14)} ${t('Call|फोन')}</a>
           ${d.whatsapp ? `<a class="card-wa" href="${h('https://wa.me/91' + d.whatsapp)}" rel="noopener noreferrer">WhatsApp</a>` : ''}
         </div>` : ''}
       </article>`
@@ -356,5 +457,5 @@ function context(e, url, u, lang) {
 
 export {
   context, h, input, hidden, opt, list, btn, field, form, link, optionPairs,
-  stages, stageBadgeClass, actions, catalogView, svgIcon, MODULE_IMAGES,
+  stages, stageBadgeClass, actions, catalogView, svgIcon, MODULE_IMAGES, relTime, endsIn, fmtShortMoney,
 }

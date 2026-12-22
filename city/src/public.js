@@ -1,6 +1,6 @@
 import { one, rows, run, assert } from './auth.js'
 import { modules, profiles, labels, choices, links, dateValue } from './domain.js'
-import { h, input, hidden, list, btn, field, form, link, catalogView, svgIcon, MODULE_IMAGES } from './view.js'
+import { h, input, hidden, list, btn, field, form, link, catalogView, svgIcon, MODULE_IMAGES, relTime, endsIn } from './view.js'
 
 const metric = (e, kind, item) =>
   run(e, `INSERT INTO metrics VALUES(date('now','+330 minutes'),?,?,1) ON CONFLICT(day,kind,item) DO UPDATE SET n=n+1`, kind, item)
@@ -30,6 +30,13 @@ const STORY_SUBTITLES = {
   jobs: 'Local openings|स्थानिक संधी',
   food: 'Menus & dining|खाद्य व मेनू',
   business: 'Shops & trades|दुकाने व सेवा',
+}
+
+const SAFETY_TIPS = {
+  market: 'Never scan a QR code or enter your UPI PIN to receive money. Meet in a public place and inspect the item before paying.|पैसे मिळवण्यासाठी कधीही QR कोड स्कॅन करू नका किंवा UPI PIN टाकू नका. सार्वजनिक ठिकाणी भेटा व वस्तू तपासूनच व्यवहार करा.',
+  property: 'Verify 7/12 extract, title deed and owner ID independently before paying any token or deposit.|टोकन किंवा ठेव देण्यापूर्वी ७/१२ उतारा, मालकी हक्क कागदपत्रे आणि मालकाची ओळख स्वतः तपासा.',
+  jobs: 'Genuine employers never ask for registration, interview or security fees. Government job updates are unofficial.|खरे नियोक्ते कधीही नोंदणी, मुलाखत किंवा सुरक्षा शुल्क मागत नाहीत. शासकीय अपडेट अनधिकृत असू शकतात.',
+  offers: 'Confirm offer validity, minimum bill and terms directly with the business before visiting.|भेट देण्यापूर्वी ऑफरची वैधता, किमान बिल व अटी थेट व्यवसायाशी खात्री करा.',
 }
 
 async function browse(c, m, suggest = false) {
@@ -62,19 +69,71 @@ async function browse(c, m, suggest = false) {
   const tagline = m ? t(MODULE_TAGLINES[m]) : t('Search across every reviewed listing, offer, business, property, job and update in Ambajogai.|अंबाजोगाईतील सर्व मंजूर जाहिराती, ऑफर, व्यवसाय, मालमत्ता, नोकऱ्या आणि बातम्यांमध्ये शोधा.')
   const bannerImg = m ? MODULE_IMAGES[m] : '/city.jpg'
 
-  const filters = `<details class="filters-wrap" open>
-    <summary>${t('Filter & sort listings|गाळणी व क्रमवारी')} <span>${posts.slice(0, 12).length}${posts.length > 12 ? '+' : ''} ${t('shown|दाखवले')}</span></summary>
-    <form class="filters">
-      ${field(t('Keyword|शब्द'), input('q', search, 'search', `placeholder="${t('Search…|शोधा…')}" aria-label="Search"`))}
-      ${m ? field(t('Category|प्रकार'), list('category', await cats(m), q.category, t('All categories|सर्व प्रकार'))) : field(t('Section|विभाग'), list('module', nav.map(k => [k, mod(k)]), q.module, t('All sections|सर्व विभाग')))}
-      ${field(t('Area|परिसर'), list('location', await places(), q.location, t('All areas|सर्व परिसर')))}
-      ${['market', 'property', 'jobs', 'offers', ''].includes(m) ? ['min', 'max'].map((k, i) => field(t(i ? 'Max ₹|कमाल ₹' : 'Min ₹|किमान ₹'), input(k, q[k], 'number', 'min="0"'))).join('') : ''}
-      ${m === 'property' ? field(t('Terms|अट'), list('terms', choices(m, 'terms').map(x => [x.split('|')[0], t(x)]), q.terms, t('All terms|सर्व व्यवहार'))) + field(t('Min bedrooms|किमान शयनकक्ष'), input('beds', q.beds, 'number', 'min="0"')) + field(t('Min size (sq ft)|किमान क्षेत्रफळ'), input('size', q.size, 'number', 'min="0"')) : ''}
-      ${m === 'jobs' ? field(t(labels.qualification), input('qualification', q.qualification)) + field(t(labels.employment), input('employment', q.employment)) : m === 'food' ? field(t(labels.cuisine), input('cuisine', q.cuisine)) : m === 'market' ? field(t('Condition|स्थिती'), list('condition', choices(m, 'condition').map(x => [x.split('|')[0], t(x)]), q.condition, t('Any condition|सर्व स्थिती'))) : ''}
-      ${field(t('Sort|क्रम'), list('sort', [['low', t('Price ↑|किंमत ↑')], ['high', t('Price ↓|किंमत ↓')], ['soon', t('By date|तारखेनुसार')], ['latest', t('Newest|नवीन')]], q.sort, t('Featured|निवडक')))}
-      <div class="filters-actions">${btn(t('Apply|शोधा'))}${link(L + '/' + (m || 'search'), t('Clear|काढा'), 'btn btn-ghost btn-sm')}</div>
-    </form>
-  </details>`
+  // Quick 1-tap filter chips tailored per module (OLX / 99acres / Apna style)
+  const chipUrl = patch => L + '/' + (m || 'search') + '?' + new URLSearchParams({ ...q, page: '1', ...patch })
+  const quickFilterDefs = m === 'property'
+    ? [['All|सर्व', { terms: '', beds: '' }], ['Rent|भाडे', { terms: 'Rent' }], ['Sale|विक्री', { terms: 'Sale' }], ['Lease|करार', { terms: 'Lease' }], ['2+ BHK|२+ खोल्या', { beds: '2' }], ['Newest|नवीन', { sort: 'latest' }]]
+    : m === 'market'
+      ? [['All|सर्व', { condition: '', sort: '' }], ['Used|वापरलेले', { condition: 'Used' }], ['New|नवीन', { condition: 'New' }], ['Price ↑|किंमत ↑', { sort: 'low' }], ['Newest|नवीन', { sort: 'latest' }]]
+      : m === 'jobs'
+        ? [['All|सर्व', { employment: '', sort: '' }], ['Full time|पूर्णवेळ', { employment: 'Full' }], ['Part time|अर्धवेळ', { employment: 'Part' }], ['Highest pay|जास्त पगार', { sort: 'high' }], ['Newest|नवीन', { sort: 'latest' }]]
+        : [['All|सर्व', { sort: '', module: m || '' }], ['Newest|नवीन', { sort: 'latest' }], ['Price ↑|किंमत ↑', { sort: 'low' }], ['Price ↓|किंमत ↓', { sort: 'high' }]]
+
+  const activeFilterKeys = ['q', 'category', 'module', 'location', 'min', 'max', 'beds', 'size', 'terms', 'condition', 'cuisine', 'qualification', 'employment', 'sort'].filter(k => q[k])
+  const quickChipRow = `<div class="chip-rail" role="region" aria-label="${t('Quick filters|जलद गाळणी')}">
+    <button class="filter-chip filter-toggle-btn" type="button" data-filter-toggle aria-expanded="false" aria-controls="filter-sheet">
+      ${svgIcon('sliders', 14)} ${t('Filters|गाळणी')}${activeFilterKeys.length ? ` <b class="filter-count">${activeFilterKeys.length}</b>` : ''}
+    </button>
+    ${quickFilterDefs.map(([lbl, patch]) => {
+      const isActive = Object.entries(patch).every(([k, v]) => (q[k] || '') === v)
+      return `<a class="filter-chip${isActive ? ' active' : ''}" href="${h(chipUrl(patch))}">${t(lbl)}</a>`
+    }).join('')}
+  </div>`
+
+  // Active filter removable pills
+  const locList = await places()
+  const catList = m ? await cats(m) : []
+  const labelFor = (k, v) => {
+    if (k === 'location') return locList.find(([id]) => String(id) === String(v))?.[1] || v
+    if (k === 'category') return catList.find(([id]) => String(id) === String(v))?.[1] || v
+    if (k === 'module') return mod(v) || v
+    if (k === 'min') return 'Min ₹' + v
+    if (k === 'max') return 'Max ₹' + v
+    if (k === 'beds') return v + '+ BHK'
+    if (k === 'size') return v + '+ sq ft'
+    return v
+  }
+  const activePills = activeFilterKeys.length
+    ? `<div class="active-pills">${activeFilterKeys.map(k => {
+        const next = { ...q }; delete next[k]; delete next.page
+        const qs = new URLSearchParams(next).toString()
+        return `<a class="active-pill" href="${h(L + '/' + (m || 'search') + (qs ? '?' + qs : ''))}">${h(labelFor(k, q[k]))} ${svgIcon('close', 12)}</a>`
+      }).join('')}${link(L + '/' + (m || 'search'), t('Clear all|सर्व काढा'), 'section-link')}</div>`
+    : ''
+
+  // Single canonical `q` preserved as hidden input inside filter sheet (no duplicate search box!)
+  const filters = `<div class="filter-sheet-layer" id="filter-sheet" hidden>
+    <button class="drawer-scrim" type="button" data-filter-close aria-label="${t('Close filters|गाळणी बंद करा')}"></button>
+    <div class="filter-sheet-panel" role="dialog" aria-modal="true" aria-label="${t('Filter listings|जाहिराती गाळा')}">
+      <div class="drawer-heading">
+        <strong>${t('Filter & sort listings|गाळणी व क्रमवारी')}</strong>
+        <button class="drawer-close" type="button" data-filter-close aria-label="${t('Close filters|गाळणी बंद करा')}">×</button>
+      </div>
+      <form class="filters">
+        ${search ? hidden('q', search) : ''}
+        ${m ? field(t('Category|प्रकार'), list('category', catList, q.category, t('All categories|सर्व प्रकार'))) : field(t('Section|विभाग'), list('module', nav.map(k => [k, mod(k)]), q.module, t('All sections|सर्व विभाग')))}
+        ${field(t('Area|परिसर'), list('location', locList, q.location, t('All areas|सर्व परिसर')))}
+        ${['market', 'property', 'jobs', 'offers', ''].includes(m) ? ['min', 'max'].map((k, i) => field(t(i ? 'Max ₹|कमाल ₹' : 'Min ₹|किमान ₹'), input(k, q[k], 'number', 'min="0"'))).join('') : ''}
+        ${m === 'property' ? field(t('Terms|अट'), list('terms', choices(m, 'terms').map(x => [x.split('|')[0], t(x)]), q.terms, t('All terms|सर्व व्यवहार'))) + field(t('Min bedrooms|किमान शयनकक्ष'), input('beds', q.beds, 'number', 'min="0"')) + field(t('Min size (sq ft)|किमान क्षेत्रफळ'), input('size', q.size, 'number', 'min="0"')) : ''}
+        ${m === 'jobs' ? field(t(labels.qualification), input('qualification', q.qualification)) + field(t(labels.employment), input('employment', q.employment)) : m === 'food' ? field(t(labels.cuisine), input('cuisine', q.cuisine)) : m === 'market' ? field(t('Condition|स्थिती'), list('condition', choices(m, 'condition').map(x => [x.split('|')[0], t(x)]), q.condition, t('Any condition|सर्व स्थिती'))) : ''}
+        ${field(t('Sort|क्रम'), list('sort', [['low', t('Price ↑|किंमत ↑')], ['high', t('Price ↓|किंमत ↓')], ['soon', t('By date|तारखेनुसार')], ['latest', t('Newest|नवीन')]], q.sort, t('Featured|निवडक')))}
+        <div class="filters-actions">
+          ${link(L + '/' + (m || 'search'), t('Clear|काढा'), 'btn btn-ghost btn-sm')}
+          ${btn(t('Apply|शोधा'))}
+        </div>
+      </form>
+    </div>
+  </div>`
 
   const promos = ['business', 'food', 'services'].includes(m) && page === 1
     ? await rows(e, `SELECT p.* FROM live p JOIN live b ON b.id=p.parent WHERE p.module='ads' AND json_extract(p.details,'$.placement')='Directory' AND b.module=? ORDER BY p.featured DESC,p.updated DESC LIMIT 3`, m)
@@ -88,15 +147,15 @@ async function browse(c, m, suggest = false) {
     ? `<div class="category-links">${iconCats.map(x => `<a href="?${h(new URLSearchParams({ ...q, category: x.id, page: 1 }))}"><img loading="lazy" src="/media/${h(x.icon)}/small" alt="">${h(x[c.lang])}</a>`).join('')}</div>`
     : ''
 
-  const banner = `<section class="page-banner">
+  const banner = `<section class="page-banner compact-banner">
     <img class="page-banner-bg" src="${bannerImg}" alt="" decoding="async">
     <span class="eyebrow">${h(m ? t('Ambajogai Directory|अंबाजोगाई निर्देशिका') : t('Universal Search|सर्वसमावेशक शोध'))}</span>
     <h1>${h(title)}</h1>
     <p>${h(tagline)}</p>
     <div class="page-banner-meta">
       <span class="badge badge-gold">${svgIcon('shield', 12)} ${t('Reviewed before publishing|प्रसिद्धीपूर्वी तपासणी')}</span>
-      ${m === 'jobs' ? `<span class="badge badge-warn">${t('Verify employer directly|नियोक्त्याशी थेट खात्री करा')}</span>` : ''}
-      ${m === 'property' ? `<span class="badge badge-warn">${t('Verify title & documents|मालकी व कागदपत्रे तपासा')}</span>` : ''}
+      ${m === 'jobs' ? `<span class="badge badge-warn">${t('No fees · Verify employer|शुल्क नाही · खात्री करा')}</span>` : ''}
+      ${m === 'property' ? `<span class="badge badge-warn">${t('Verify title & 7/12|७/१२ व कागदपत्रे तपासा')}</span>` : ''}
       ${m ? link(L + '/post?module=' + m, '＋ ' + t('List here free|येथे मोफत नोंद करा'), 'badge badge-gold') : ''}
     </div>
   </section>`
@@ -105,7 +164,11 @@ async function browse(c, m, suggest = false) {
     ? `<section class="sponsored-band"><div class="sponsored-head"><h2><span class="badge badge-sponsored">${t('Sponsored|प्रायोजित')}</span> ${t('Advertisements|जाहिराती')}</h2></div>${cards(promos)}</section>`
     : ''
 
-  return layout(title, banner + iconNav + filters + promoBand + cards(posts.slice(0, 12)) + pager(posts.length > 12), {
+  const shownCount = posts.slice(0, 12).length
+  const resultsHeader = `<div class="results-meta"><span>${shownCount}${posts.length > 12 ? '+' : ''} ${shownCount === 1 && posts.length <= 12 ? t('listing found|जाहिरात आढळली') : t('listings found|जाहिराती आढळल्या')}</span></div>`
+  const useCompact = ['market', 'offers'].includes(m)
+
+  return layout(title, banner + iconNav + quickChipRow + activePills + filters + promoBand + resultsHeader + cards(posts.slice(0, 12), { compact: useCompact }) + pager(posts.length > 12), {
     public: !!m && !Object.keys(q).some(k => k !== 'page'),
     image: bannerImg,
   })
@@ -115,6 +178,7 @@ async function home(c) {
   const { e, url, L, t, nav, search, mod, layout, cards } = c
   const sections = await rows(e, 'SELECT * FROM sections WHERE active=1 ORDER BY rank')
   const latest = await rows(e, `SELECT * FROM (SELECT *,row_number() OVER(PARTITION BY module ORDER BY featured DESC,updated DESC) pos FROM live) WHERE pos<=4`)
+  const freshFeed = await rows(e, `SELECT * FROM live WHERE module<>'ads' ORDER BY featured DESC, updated DESC LIMIT 12`)
   const storyModules = ['offers', 'property', 'market', 'events', 'jobs', 'food', 'business']
   const popular = await rows(e, "SELECT item,sum(n) total FROM metrics WHERE kind='search' AND day>=date('now','-30 days') GROUP BY item ORDER BY total DESC LIMIT 5")
   const trends = await rows(e, `SELECT p.*,sum(m.n) hits FROM live p JOIN metrics m ON m.item=p.id AND m.kind='view' WHERE m.day>=date('now','-7 days') GROUP BY p.id ORDER BY hits DESC LIMIT 4`)
@@ -152,7 +216,7 @@ async function home(c) {
       <div class="hero-inner">
         <p class="eyebrow">${t('Maharashtra · Beed district|महाराष्ट्र · बीड जिल्हा')}</p>
         <h1 id="hero-title">${intro}<em>${city}</em></h1>
-        <p class="hero-lead">${t('Find restaurant offers, homes for rent or sale, buy-and-sell deals, local jobs, trusted businesses and civic updates across Ambajogai — completely free to browse.|रेस्टॉरंट ऑफर, विक्री व भाड्याची घरे, खरेदी-विक्री, स्थानिक नोकऱ्या, विश्वासार्ह व्यवसाय आणि शहरातील ताज्या घडामोडी — लॉग इन न करता शोधा.')}</p>
+        <p class="hero-lead">${t('Restaurant offers, homes for rent or sale, buy-and-sell deals, local jobs, trusted businesses and civic updates — completely free to browse.|रेस्टॉरंट ऑफर, विक्री व भाड्याची घरे, खरेदी-विक्री, स्थानिक नोकऱ्या, विश्वासार्ह व्यवसाय आणि शहरातील ताज्या घडामोडी — लॉग इन न करता शोधा.')}</p>
         ${search}
         <div class="quick-chips">
           <span>${t('Popular:|लोकप्रिय:')}</span>
@@ -197,6 +261,40 @@ async function home(c) {
     </div>
   </section>`
 
+  // Unified tabbed "Fresh in Ambajogai" feed (OLX / magicpin density — eliminates long sparse 1-card rows!)
+  const feedTabs = ['all', 'offers', 'property', 'market', 'jobs', 'food', 'business']
+  const freshBlock = freshFeed.length
+    ? `<section class="section-block compact" aria-labelledby="fresh-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <h2 id="fresh-title">${t('Fresh in Ambajogai|अंबाजोगाईतील नवीन नोंदी')}</h2>
+            <p>${t('Latest reviewed listings across offers, property, buy & sell, jobs and dining.|ऑफर, मालमत्ता, खरेदी-विक्री, नोकऱ्या आणि खाद्यपदार्थांतील नवीन मंजूर जाहिराती.')}</p>
+          </div>
+          ${link(L + '/search?sort=latest', t('View all →|सर्व पहा →'), 'section-link')}
+        </div>
+        <div class="chip-rail feed-tabs" role="tablist" aria-label="${t('Filter latest listings|नवीन जाहिराती गाळा')}">
+          ${feedTabs.map((k, i) => `<button type="button" role="tab" aria-selected="${i === 0}" class="filter-chip${i === 0 ? ' active' : ''}" data-feed-tab="${k}">${k === 'all' ? t('All|सर्व') : h(mod(k))}</button>`).join('')}
+        </div>
+        <div data-fresh-grid>${cards(freshFeed)}</div>
+      </div>
+    </section>`
+    : ''
+
+  // Clearly separated Home Sponsored Ads & Trending row (preserves acceptance test invariant!)
+  const homeAds = sections.some(x => x.module === 'ads')
+    ? latest.filter(p => p.module === 'ads' && JSON.parse(p.details).placement === 'Home')
+    : []
+  for (const p of homeAds) await metric(e, 'impression', p.id)
+
+  const adsBlock = homeAds.length
+    ? `<section class="section-block compact"><div class="wrap"><div class="sponsored-band"><div class="sponsored-head"><h2><span class="badge badge-sponsored">${t('Sponsored|प्रायोजित')}</span> ${mod('ads')}</h2>${link(L + '/ads', t('View all →|सर्व पहा →'), 'section-link')}</div>${cards(homeAds)}</div></div></section>`
+    : ''
+
+  const trendBlock = trends.length || popular.length
+    ? `<section class="section-block compact"><div class="wrap">${trends.length ? `<div class="section-head"><h2>${t('Trending this week|या आठवड्यात लोकप्रिय')}</h2></div>${cards(trends)}` : ''}${popular.length ? `<p class="row"><small>${t('Popular searches|लोकप्रिय शोध')}:</small> ${popular.map(x => link(L + '/' + x.item, mod(x.item), 'chip')).join(' ')}</p>` : ''}</div></section>`
+    : ''
+
   const secondary = nav.filter(k => !storyModules.includes(k))
   const moreCats = `<section class="section-block section-tinted compact">
     <div class="wrap">
@@ -209,34 +307,6 @@ async function home(c) {
       <div class="tiles">${secondary.map(k => `<a href="${L}/${k}"><b>${svgIcon(k, 21)}</b><span class="tile-meta"><strong>${h(mod(k))}</strong><small>${t('Browse section →|विभाग पहा →')}</small></span></a>`).join('')}</div>
     </div>
   </section>`
-
-  const liveBlocks = sections.filter(({ module: k }) => ['ads', 'trending', ...storyModules].includes(k)).map(({ module: k }) => {
-    const items = k === 'trending'
-      ? trends
-      : latest.filter(p => p.module === k && (k !== 'ads' || JSON.parse(p.details).placement === 'Home'))
-    const pop = k === 'trending' && popular.length
-      ? `<p class="row"><small>${t('Popular searches|लोकप्रिय शोध')}:</small> ${popular.map(x => link(L + '/' + x.item, mod(x.item), 'chip')).join(' ')}</p>`
-      : ''
-    if (!items.length) return pop
-    const heading = k === 'trending' ? t('Trending this week|या आठवड्यात लोकप्रिय') : mod(k)
-    const isAd = k === 'ads'
-    return `<section class="section-block compact">
-      <div class="wrap">
-        <div class="${isAd ? 'sponsored-band' : ''}">
-          <div class="section-head">
-            <h2>${isAd ? `<span class="badge badge-sponsored">${t('Sponsored|प्रायोजित')}</span> ` : ''}${h(heading)}</h2>
-            ${k === 'trending' ? '' : link(L + '/' + k, t('View all →|सर्व पहा →'), 'section-link')}
-          </div>
-          ${cards(items)}
-          ${pop}
-        </div>
-      </div>
-    </section>`
-  }).join('')
-
-  for (const p of latest.filter(p => p.module === 'ads' && JSON.parse(p.details).placement === 'Home' && sections.some(x => x.module === 'ads'))) {
-    await metric(e, 'impression', p.id)
-  }
 
   const pillars = `<section class="section-block">
     <div class="wrap">
@@ -341,7 +411,7 @@ async function home(c) {
     </div>
   </section>`
 
-  return layout(intro + ' ' + city, hero + stories + liveBlocks + moreCats + pillars + howItWorks + trustCharter + ctaBand, {
+  return layout(intro + ' ' + city, hero + stories + freshBlock + adsBlock + trendBlock + moreCats + pillars + howItWorks + trustCharter + ctaBand, {
     public: true,
     home: true,
     image: '/city.jpg',
@@ -361,11 +431,21 @@ async function detail(c, m, slug, recordView = true) {
   const parent = p.parent && await one(e, 'SELECT * FROM live WHERE id=?', p.parent)
   const saved = u && await one(e, 'SELECT 1 FROM saved WHERE uid=? AND post=?', u.id, p.id)
 
+  // Real poster credibility facts (zero private fields leaked — no phone, no ownerName!)
+  const ownerRow = await one(e, 'SELECT created FROM users WHERE id=?', p.owner)
+  const ownerCountRow = await one(e, 'SELECT count(*) n FROM live WHERE owner=?', p.owner)
+  const memberSince = ownerRow?.created ? new Date(ownerRow.created * 1000).toLocaleDateString(mr ? 'mr-IN' : 'en-IN', { month: 'short', year: 'numeric' }) : ''
+  const liveCount = ownerCountRow?.n || 1
+
+  const imgList = d.images || []
+  const videoList = d.videos || []
   const galleryItems = [
-    ...d.images.map(id => `<img loading="lazy" decoding="async" src="/media/${id}" srcset="/media/${id}/small 420w, /media/${id} 1200w" alt="${h(title)}">`),
-    ...(d.videos || []).map(id => `<video controls playsinline preload="metadata" src="/media/${id}" aria-label="${h(title)}"></video>`),
+    ...imgList.map((id, i) => `<button type="button" class="gallery-thumb-btn" data-lightbox-src="/media/${id}" data-lightbox-index="${i}" aria-label="${t('Open photo|फोटो मोठा करा')} ${i + 1} / ${imgList.length}"><img loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async" src="/media/${id}" srcset="/media/${id}/small 420w, /media/${id} 1200w" alt="${h(title)}"></button>`),
+    ...videoList.map(id => `<video controls playsinline preload="metadata" src="/media/${id}" aria-label="${h(title)}"></video>`),
   ]
-  const gallery = galleryItems.length ? `<div class="gallery">${galleryItems.join('')}</div>` : ''
+  const gallery = galleryItems.length
+    ? `<div class="gallery-wrap"><div class="gallery" data-gallery>${galleryItems.join('')}</div>${imgList.length > 0 ? `<div class="gallery-meta"><span class="badge badge-module">${svgIcon('expand', 12)} <span data-gallery-count>1 / ${imgList.length}</span> · ${t('Tap to zoom|झूम करण्यासाठी क्लिक करा')}</span></div>` : ''}</div>`
+    : ''
 
   const values = {
     ...d,
@@ -393,7 +473,7 @@ async function detail(c, m, slug, recordView = true) {
     name: title,
     description: body,
     url: path,
-    ...(d.images.length ? { image: d.images.map(id => url.origin + '/media/' + id) } : {}),
+    ...(imgList.length ? { image: imgList.map(id => url.origin + '/media/' + id) } : {}),
     ...(profiles.includes(m) ? { address: { '@type': 'PostalAddress', streetAddress: d.address, addressLocality: mr ? p.areamr : p.area, addressCountry: 'IN' }, telephone: '+91' + d.contact } : {}),
     ...(m === 'food' ? { servesCuisine: d.cuisine } : {}),
     ...(m === 'news' ? { headline: title, author: { '@type': 'Person', name: d.author }, dateModified: new Date(p.updated * 1000).toISOString(), inLanguage: mr ? 'mr' : 'en' } : {}),
@@ -401,14 +481,10 @@ async function detail(c, m, slug, recordView = true) {
   } : null
   const json = { '@context': 'https://schema.org', '@graph': entity ? [breadcrumbs, entity] : [breadcrumbs] }
 
-  const safetyNote = {
-    property: 'Verify title and documents independently.|मालकी आणि कागदपत्रे स्वतः तपासा.',
-    jobs: 'Check the employer directly. Government updates are unofficial. Never pay advance fees.|नियोक्त्याशी खात्री करा. शासकीय अपडेट अधिकृत नाहीत. आगाऊ शुल्क देऊ नका.',
-    market: 'Meet in a public place and inspect the item before making payment.|सार्वजनिक ठिकाणी भेटा आणि पैसे देण्यापूर्वी वस्तू नीट तपासा.',
-    offers: 'Confirm offer availability and terms directly with the business before visiting.|जाण्यापूर्वी व्यवसायाशी ऑफरची उपलब्धता व अटी खात्री करा.',
-  }[m] || 'Deal directly and verify details independently before paying. Ambajogai.com does not process payments.|पैसे देण्यापूर्वी तपशिलाची स्वतः खात्री करा. अंबाजोगाई डॉट कॉम पेमेंट हाताळत नाही.'
-
+  const safetyNote = SAFETY_TIPS[m] || 'Deal directly and verify details independently before paying. Ambajogai.com does not process payments.|पैसे देण्यापूर्वी तपशिलाची स्वतः खात्री करा. अंबाजोगाई डॉट कॉम पेमेंट हाताळत नाही.'
   const isAd = m === 'ads'
+  const postedLabel = relTime(p.updated, mr)
+
   const mainContent = `<article class="detail-main">
     <div class="detail-kicker">
       ${link(L + '/' + m, mod(m))}
@@ -416,22 +492,25 @@ async function detail(c, m, slug, recordView = true) {
       <span>${h(mr ? p.areamr : p.area)}</span>
       <span aria-hidden="true">·</span>
       <span>${h(mr ? p.catmr : p.cat)}</span>
+      ${postedLabel ? `<span aria-hidden="true">·</span><span>${h(postedLabel)}</span>` : ''}
     </div>
     <h1>${h(title)}</h1>
     <div class="detail-badges">
-      <span class="badge ${isAd ? 'badge-sponsored' : 'badge-gold'}">${isAd ? t('Sponsored · Advertisement|प्रायोजित · जाहिरात') : h(mod(m))}</span>
+      <span class="badge ${isAd ? 'badge-sponsored' : m === 'offers' ? 'badge-deal' : 'badge-gold'}">${isAd ? t('Sponsored · Advertisement|प्रायोजित · जाहिरात') : h(mod(m))}</span>
       ${p.verified ? `<span class="badge badge-verified">${svgIcon('check', 13)} ${t('Business checked by staff|व्यवसायाची स्वतंत्र पडताळणी झाली')}</span>` : ''}
+      ${d.seller && m === 'property' ? `<span class="badge">${h(d.seller)}</span>` : ''}
+      ${m === 'jobs' ? `<span class="badge badge-warn">${t('No advance fees|आगाऊ शुल्क नाही')}</span>` : ''}
       ${m === 'news' ? `<span class="badge">${svgIcon('clock', 12)} ${t('Published|प्रकाशित')} · ${dateValue(p.updated).replace('T', ' ')} IST</span>` : ''}
-      ${p.ends ? `<span class="badge badge-warn">${svgIcon('clock', 12)} ${t('Valid until|मुदत')} ${h(dateValue(p.ends).replace('T', ' '))} IST</span>` : ''}
+      ${p.ends ? `<span class="badge badge-warn">${svgIcon('clock', 12)} ${h((p.ends - Math.floor(Date.now() / 1000)) <= 14 * 86400 ? `${endsIn(p.ends, mr)} · ${dateValue(p.ends).replace('T', ' ')} IST` : `${t('Valid until|मुदत')} ${dateValue(p.ends).replace('T', ' ')} IST`)}</span>` : ''}
     </div>
     ${parent ? `<a class="detail-parent-link" href="${href(parent)}">${svgIcon('business', 16)} ${t('Listed by|व्यवसाय')}: ${h(name(parent))} →</a>` : ''}
     ${gallery}
-    ${p.price == null ? '' : `<div class="price-banner"><strong>${money(p.price)}</strong>${d.terms ? `<span class="badge badge-gold">${h(t(choices(m, 'terms')?.find(x => x.split('|')[0] === d.terms)) || d.terms)}</span>` : ''}</div>`}
+    ${p.price == null ? '' : `<div class="price-banner"><strong>${m === 'jobs' && d.salaryMax ? money(p.price) + ' – ' + money(d.salaryMax) : money(p.price)}</strong>${m === 'jobs' ? `<span class="badge">${t('per month|प्रति महिना')}</span>` : d.terms ? `<span class="badge badge-gold">${h(t(choices(m, 'terms')?.find(x => x.split('|')[0] === d.terms)) || d.terms)}</span>` : ''}</div>`}
     <p class="copy">${h(body)}</p>
     ${factRows ? `<dl class="facts">${factRows}</dl>` : ''}
     ${catalogView(c, d.catalog)}
     <div class="safety-box">
-      <h4>${svgIcon('alert', 17)} ${t('Before you transact|व्यवहार करण्यापूर्वी')}</h4>
+      <h4>${svgIcon('alert', 17)} ${t('Before you transact · Safety tip|व्यवहार करण्यापूर्वी · सुरक्षा सूचना')}</h4>
       <p>${t(safetyNote)}</p>
     </div>
   </article>`
@@ -443,29 +522,56 @@ async function detail(c, m, slug, recordView = true) {
       <div class="rail-actions">
         ${d.contact ? `<a class="btn btn-block" href="${h('tel:+91' + d.contact)}">${svgIcon('phone', 17)} +91 ${h(d.contact)}</a>` : ''}
         ${d.whatsapp ? `<a class="btn btn-whatsapp btn-block" href="${h('https://wa.me/91' + d.whatsapp)}" rel="noopener noreferrer">WhatsApp</a>` : ''}
+        ${d.maps ? `<a class="btn btn-ghost btn-block btn-sm" href="${h(d.maps)}" rel="noopener noreferrer" target="_blank">${svgIcon('map', 15)} ${t('Directions on Map|नकाशावर दिशा')}</a>` : ''}
         <a class="btn btn-gold-outline btn-block" href="${h('https://wa.me/?text=' + encodeURIComponent(title + ' ' + path))}" rel="noopener noreferrer">${t('Share|शेअर करा')} (WhatsApp)</a>
         <button class="btn btn-ghost btn-block btn-sm" type="button" data-share-url="${h(path)}" data-share-title="${h(title)}">${svgIcon('share', 15)} ${t('Copy link|लिंक कॉपी करा')}</button>
       </div>
       <div class="rail-secondary">
-        ${u ? form(L + '/save', hidden('id', p.id) + btn(t(saved ? 'Unsave|काढा' : 'Save|जतन करा'), '', '', 'btn btn-ghost btn-sm btn-block')) : link(L + '/login', t('Sign in to save|जतन करण्यासाठी लॉग इन करा'), 'btn btn-ghost btn-sm')}
+        ${u ? form(L + '/save', hidden('id', p.id) + btn(t(saved ? 'Unsave|काढा' : 'Save|जतन करा'), '', '', 'btn btn-ghost btn-sm btn-block')) : `<button class="btn btn-ghost btn-sm" type="button" data-save-card="${h(p.id)}" data-save-title="${h(title)}">${svgIcon('heart', 14)} ${t('Save|जतन करा')}</button>`}
         ${link(L + '/report?id=' + p.id, t('Report|तक्रार'), 'btn btn-ghost btn-sm')}
       </div>
     </div>
-    <div class="rail-card">
-      <div class="rail-trust">${svgIcon('shield', 18)}<span>${t('Reviewed by moderation staff prior to publication. Private sign-in numbers are never displayed.|प्रसिद्धीपूर्वी नियंत्रक तपासतात. खाजगी लॉग इन क्रमांक कधीही दाखवले जात नाहीत.')}</span></div>
+    <div class="rail-card credibility-card">
+      <h3>${t('Listing trust profile|विश्वासार्हता माहिती')}</h3>
+      <ul class="cred-list">
+        <li>${svgIcon('check', 15)}<span>${t('Mobile OTP verified account|मोबाइल OTP तपासलेले खाते')}</span></li>
+        ${memberSince ? `<li>${svgIcon('user', 15)}<span>${t('Member since|सदस्यत्वाची सुरुवात')} <strong>${h(memberSince)}</strong></span></li>` : ''}
+        <li>${svgIcon('shield', 15)}<span>${liveCount} ${t('live reviewed listings|सक्रिय तपासलेल्या जाहिराती')}</span></li>
+        ${p.verified ? `<li class="cred-verified">${svgIcon('check', 15)}<span>${t('Staff-verified business profile|कर्मचाऱ्यांनी पडताळलेला व्यवसाय')}</span></li>` : ''}
+      </ul>
+      <p class="cred-note">${t('Reviewed by moderation staff prior to publication. Private sign-in numbers are never displayed.|प्रसिद्धीपूर्वी नियंत्रक तपासतात. खाजगी लॉग इन क्रमांक कधीही दाखवले जात नाहीत.')}</p>
     </div>
   </aside>`
+
+  // Lightbox overlay markup (enhanced cleanly by client.js — zero inline JS!)
+  const lightbox = imgList.length
+    ? `<div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="${t('Photo viewer|फोटो दर्शक')}">
+      <button class="lightbox-close" type="button" data-lb-close aria-label="${t('Close|बंद करा')}">${svgIcon('close', 22)}</button>
+      <button class="lightbox-nav prev" type="button" data-lb-prev aria-label="${t('Previous photo|मागील फोटो')}">${svgIcon('chevronL', 26)}</button>
+      <figure class="lightbox-stage"><img id="lightbox-img" alt="${h(title)}"><figcaption id="lightbox-caption"></figcaption></figure>
+      <button class="lightbox-nav next" type="button" data-lb-next aria-label="${t('Next photo|पुढील फोटो')}">${svgIcon('chevronR', 26)}</button>
+    </div>`
+    : ''
+
+  // Sticky mobile thumb-zone Call / WhatsApp / Save action bar (OLX / Justdial / Apna conversion UX!)
+  const stickyBar = `<div class="mobile-detail-bar" role="region" aria-label="${t('Quick contact|झटपट संपर्क')}">
+    ${d.contact ? `<a class="btn btn-sm" href="${h('tel:+91' + d.contact)}">${svgIcon('phone', 16)} ${t('Call|फोन')}</a>` : ''}
+    ${d.whatsapp ? `<a class="btn btn-whatsapp btn-sm" href="${h('https://wa.me/91' + d.whatsapp)}" rel="noopener noreferrer">WhatsApp</a>` : `<button class="btn btn-gold-outline btn-sm" type="button" data-share-url="${h(path)}" data-share-title="${h(title)}">${svgIcon('share', 16)} ${t('Share|शेअर')}</button>`}
+    <button class="detail-bar-save" type="button" data-save-card="${h(p.id)}" data-save-title="${h(title)}" aria-label="${t('Save listing|जतन करा')}">${svgIcon('heart', 19)}</button>
+  </div>`
 
   const relatedSection = related.length
     ? `<section class="section-block compact"><div class="section-head"><h2>${t('Related listings|संबंधित जाहिराती')}</h2>${link(L + '/' + m, t('View all →|सर्व पहा →'), 'section-link')}</div>${cards(related)}</section>`
     : ''
 
-  return layout(!mr && d.seo || title, `<div class="detail-layout">${mainContent}${rail}</div>${relatedSection}`, {
+  return layout(!mr && d.seo || title, `<div class="detail-layout">${mainContent}${rail}</div>${relatedSection}${lightbox}`, {
     public: true,
+    detail: true,
+    stickyBar,
     ogType: m === 'news' ? 'article' : 'website',
     json,
     desc: (!mr && d.description) || body.slice(0, 155),
-    image: d.images.length ? '/media/' + d.images[0] : MODULE_IMAGES[m],
+    image: imgList.length ? '/media/' + imgList[0] : MODULE_IMAGES[m],
   })
 }
 

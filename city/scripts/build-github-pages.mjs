@@ -320,8 +320,8 @@ writeFileSync(join(outDir, 'static-preview.js'), `// Static GitHub Pages preview
     if (sort === 'low') out.sort((a, b) => (a.price ?? 1e15) - (b.price ?? 1e15))
     if (sort === 'high') out.sort((a, b) => (b.price ?? -1) - (a.price ?? -1))
     const grid = document.querySelector('.grid') || document.querySelector('.empty')?.parentElement
-    const counter = document.querySelector('.filters-wrap > summary span')
-    if (counter) counter.textContent = out.length + (lang === 'mr' ? ' दाखवले' : ' shown')
+    const counter = document.querySelector('.results-meta span')
+    if (counter) counter.textContent = out.length + (lang === 'mr' ? ' जाहिराती आढळल्या' : ' listings found')
     if (!grid) return
     if (!out.length) {
       grid.outerHTML = \`<div class="empty"><h3>\${lang === 'mr' ? 'कोणतीही जाहिरात सापडली नाही' : 'No matching demo listings'}</h3><p>\${lang === 'mr' ? 'वेगळा शब्द किंवा विभाग वापरून पहा.' : 'Try another keyword or clear filters.'}</p></div>\`
@@ -329,12 +329,11 @@ writeFileSync(join(outDir, 'static-preview.js'), `// Static GitHub Pages preview
     }
     const html = \`<div class="grid">\` + out.map((p) => {
       const title = lang === 'mr' ? p.titleMr : p.title
-      const body = lang === 'mr' ? p.bodyMr : p.body
       const area = lang === 'mr' ? p.areaMr : p.area
       const cat = lang === 'mr' ? p.catMr : p.cat
       const url = \`\${base}/\${lang}/\${p.module}/\${encodeURIComponent(p.slug)}/\`
       const price = p.price == null ? '' : '₹' + Number(p.price).toLocaleString('en-IN')
-      return \`<article class="card"><a class="card-main" href="\${esc(url)}"><div class="card-media">\${p.image ? \`<img src="\${esc(p.image)}" alt="" loading="lazy">\` : ''}<div class="card-overlay-badges"><span class="badge \${p.module === 'ads' ? 'badge-sponsored' : 'badge-module'}">\${esc(p.module === 'ads' ? (lang === 'mr' ? 'प्रायोजित · जाहिरात' : 'Sponsored · Ad') : p.module)}</span>\${p.verified ? \`<span class="badge badge-verified">✓ \${lang === 'mr' ? 'पडताळणी' : 'Verified'}</span>\` : ''}</div></div><div class="card-body"><div class="card-meta">\${esc(area)} · \${esc(cat)}</div><h3>\${esc(title)}</h3><p class="card-excerpt">\${esc(body)}</p>\${price ? \`<div class="card-foot"><span class="card-price">\${esc(price)}</span></div>\` : ''}</div></a>\${p.contact ? \`<div class="card-actions"><a href="tel:+91\${esc(p.contact)}">\${lang === 'mr' ? 'फोन करा' : 'Call'}</a>\${p.whatsapp ? \`<a class="card-wa" href="https://wa.me/91\${esc(p.whatsapp)}" rel="noopener noreferrer">WhatsApp</a>\` : ''}</div>\` : ''}</article>\`
+      return \`<article class="card\${p.module === 'offers' ? ' card-offer' : ''}" data-module="\${esc(p.module)}"><div class="card-media"><a class="card-media-link" href="\${esc(url)}">\${p.image ? \`<img src="\${esc(p.image)}" alt="" loading="lazy">\` : ''}</a><div class="card-overlay-badges"><span class="badge \${p.module === 'ads' ? 'badge-sponsored' : p.module === 'offers' ? 'badge-deal' : 'badge-module'}">\${esc(p.module === 'ads' ? (lang === 'mr' ? 'प्रायोजित · जाहिरात' : 'Sponsored · Ad') : p.module)}</span></div>\${p.verified ? \`<span class="badge badge-verified card-verified-pin">✓ \${lang === 'mr' ? 'पडताळणी' : 'Verified'}</span>\` : ''}</div><a class="card-main" href="\${esc(url)}"><div class="card-body">\${price ? \`<div class="card-price-top">\${esc(price)}</div>\` : ''}<h3>\${esc(title)}</h3><div class="spec-pills"><span class="spec-pill">\${esc(cat)}</span></div><div class="card-foot"><span class="card-loc">\${esc(area)}</span></div></div></a>\${p.contact ? \`<div class="card-actions"><a href="tel:+91\${esc(p.contact)}">\${lang === 'mr' ? 'फोन' : 'Call'}</a>\${p.whatsapp ? \`<a class="card-wa" href="https://wa.me/91\${esc(p.whatsapp)}" rel="noopener noreferrer">WhatsApp</a>\` : ''}</div>\` : ''}</article>\`
     }).join('') + \`</div>\`
     const existing = document.querySelector('.grid')
     if (existing) existing.outerHTML = html
@@ -360,7 +359,7 @@ function rewriteHtml(rawHtml, routePath) {
   html = html.replace(/(href|src)="\/(city\.css|city\.jpg|client\.js|assets\/[^"]+)"/g, `$1="${base}/$2"`)
   // 4. Rewrite internal /en and /mr routes to trailing-slash folder paths (preserving ?query and #hash)
   html = html.replace(
-    /(href|action)="\/(en|mr)(\/[^"?#]*)?(\?[^"#]*)?(#[^"]*)?"/g,
+    /(href|action|data-search-url)="\/(en|mr)(\/[^"?#]*)?(\?[^"#]*)?(#[^"]*)?"/g,
     (_, attr, lang, rest = '', query = '', hash = '') => {
       const clean = rest.replace(/\/+$/, '')
       return `${attr}="${base}/${lang}${clean}/${query}${hash}"`

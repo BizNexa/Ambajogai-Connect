@@ -42,7 +42,7 @@ async function main(){
    return page
   }
   const visitor=await browser.newPage({baseURL})
-  for(const width of [320,390,768,1440]){
+  for(const width of [320,390,768,1200,1440]){
    await visitor.setViewportSize({width,height:900})
    for(const url of ['/en','/mr','/en/login',...Object.keys(modules).map(k=>'/mr/'+k)]){
     const response=await visitor.goto(url)
@@ -86,9 +86,14 @@ async function main(){
   await visitor.locator('input[name=q]').press('Enter')
   await visitor.getByText('Local bicycle',{exact:true}).first().click()
   await visitor.getByText('Recently serviced',{exact:true}).waitFor()
-  await visitor.locator('.mobile-bottom-nav [data-menu-toggle]').click()
+  await visitor.locator('.mobile-detail-bar').waitFor()
+  await visitor.locator('header .menu-toggle-desktop').click()
   await visitor.locator('#site-drawer').getByRole('link',{name:'मराठी',exact:true}).click()
   await visitor.getByRole('heading',{name:'स्थानिक सायकल',exact:true}).waitFor()
+  await visitor.locator('[data-theme-toggle]').click()
+  equal(await visitor.locator('html').getAttribute('data-theme'),'light')
+  await visitor.locator('[data-theme-toggle]').click()
+  equal(await visitor.locator('html').getAttribute('data-theme'),null)
   await owner.goto('/en/account')
   await owner.getByRole('button',{name:'Mark sold',exact:true}).click()
   await owner.waitForURL('**/en/account')
