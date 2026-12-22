@@ -256,9 +256,7 @@ const searchIndex = liveRows.map((p) => {
 })
 writeFileSync(join(outDir, 'search-index.json'), JSON.stringify(searchIndex))
 
-// Write small preview CSS & static search/form helper (strictly for GitHub Pages export)
-writeFileSync(join(outDir, 'preview.css'), `.gh-preview-bar{background:#1b170e;border-bottom:1px solid rgba(228,186,115,0.45);color:#f0dfbd;font-size:12.5px;padding:7px 14px;text-align:center;line-height:1.45}.gh-preview-bar strong{color:#f3d295}.gh-preview-bar a{color:#e4ba73;text-decoration:underline;text-underline-offset:3px}\n`)
-
+// Write static search/form helper (strictly for GitHub Pages export)
 writeFileSync(join(outDir, 'static-preview.js'), `// Static GitHub Pages preview helper: client-side search + honest form notice
 (() => {
   const lang = document.documentElement.lang === 'mr' ? 'mr' : 'en'
@@ -354,7 +352,7 @@ function rewriteHtml(rawHtml, routePath) {
   )
   html = html.replace(
     '</head>',
-    `  <meta name="robots" content="noindex, nofollow">\n  <link href="${base}/preview.css" rel="stylesheet">\n  <script src="${base}/static-preview.js" defer></script>\n</head>`
+    `  <meta name="robots" content="noindex, nofollow">\n  <script src="${base}/static-preview.js" defer></script>\n</head>`
   )
   // 2. Rewrite media paths (/media/{id}/small -> {base}/media/{id}-small.jpg, single pass)
   html = html.replace(/\/media\/([a-f0-9-]{36})(\/small)?/g, (_, id, sm) => `${base}/media/${id}${sm ? '-small' : ''}.jpg`)
@@ -369,12 +367,6 @@ function rewriteHtml(rawHtml, routePath) {
     }
   )
   // 5. Rewrite Open Graph / canonical absolute origin URLs cleanly? Keep origin neutral for testing preview
-  // 6. Add honest static testing preview ribbon at the top of <body>
-  const isMr = routePath.startsWith('/mr')
-  const ribbon = isMr
-    ? `<div class="gh-preview-bar" role="note"><strong>GitHub Pages चाचणी प्रिव्ह्यू</strong> · या पानावर नमुना [डेमो] जाहिराती आहेत. प्रत्यक्ष OTP लॉग इन आणि जाहिरात नोंदणी Cloudflare Worker बॅकएंडवर चालते.</div>`
-    : `<div class="gh-preview-bar" role="note"><strong>GitHub Pages Testing Preview</strong> · Sample [DEMO] listings shown for layout &amp; flow testing. Live OTP login and submissions run on the Cloudflare Worker backend.</div>`
-  html = html.replace('<body>', `<body>\n${ribbon}`)
   return html
 }
 
