@@ -359,7 +359,8 @@ html[data-theme="light"] .trail .search-icon { color: var(--gold); }
 .trail-path { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .trail-path a { color: var(--muted); }
 .trail .search { margin-inline-start: auto; flex: 1; max-width: 440px; min-width: min(100%, 260px); padding: 4px 4px 4px 14px; box-shadow: none; }
-.trail .search input[type="search"] { min-height: 36px; font-size: 15px; }
+.trail .search input[type="search"],
+.trail .search input[type="search"]:focus { min-height: 36px; font-size: 15px; border: 0; box-shadow: none; background: transparent; }
 .trail .search button { min-height: 36px; padding: 0 16px; font-size: 13.5px; }
 
 .page-banner { position: relative; overflow: hidden; border-radius: var(--r-lg); border: 1px solid var(--line); background: #141311; padding: clamp(20px, 3.2vw, 32px); margin-bottom: 18px; isolation: isolate; }
