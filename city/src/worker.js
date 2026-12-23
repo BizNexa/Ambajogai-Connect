@@ -32,8 +32,9 @@ async function post(c,req,k){
   return redirect(L+'/account',cookie(await loginWithFirebaseGoogle(e,f,req),dev))
  }
  if(k==='send-email'){
-  await sendEmailOtp(e,req,f)
-  return layout('Email OTP',`<section class="paper paper-narrow"><div class="auth-steps"><div class="auth-step"><b>1</b>${t('Email|ईमेल')}</div><div class="auth-step active"><b>2</b>${t('Verify OTP|ओटीपी तपासा')}</div></div><h1>${t('Check your email|तुमचा ईमेल तपासा')}</h1><p>${t('Enter the 6-digit verification code we sent. It expires in 5 minutes.|आम्ही पाठवलेला ६ अंकी कोड टाका. तो ५ मिनिटे वैध आहे.')}</p>${dev&&!e.EMAIL_PROVIDER?'<p class="review-notice">Development · No real email provider configured yet. Check the local Wrangler terminal for your 6-digit code.</p>':''}${form(L+'/verify-email',hidden('email',String(f.email||'').trim().toLowerCase())+field(t('Six-digit code|सहा अंकी कोड'),input('code','','text','autocomplete="one-time-code" pattern="[0-9]{6}" inputmode="numeric" required placeholder="000000"'))+btn(t('Verify|तपासा'),'','','btn btn-block'))}<div class="row">${link(L+'/login',t('Request another code|नवीन कोड मागवा'),'section-link')}</div></section>`)
+  const sent=await sendEmailOtp(e,req,f)
+  const devNotice=dev&&sent?.devCode?`<p class="review-notice">${t('Development · No email provider configured yet. Local test code:|डेव्हलपमेंट · ईमेल सेवा जोडलेली नाही. स्थानिक चाचणी कोड:')} <strong>${h(sent.devCode)}</strong></p>`:''
+  return layout('Email OTP',`<section class="paper paper-narrow"><div class="auth-steps"><div class="auth-step"><b>1</b>${t('Email|ईमेल')}</div><div class="auth-step active"><b>2</b>${t('Verify OTP|ओटीपी तपासा')}</div></div><h1>${t('Check your email|तुमचा ईमेल तपासा')}</h1><p>${t('Enter the 6-digit verification code we sent. It expires in 5 minutes.|आम्ही पाठवलेला ६ अंकी कोड टाका. तो ५ मिनिटे वैध आहे.')}</p>${devNotice}${form(L+'/verify-email',hidden('email',String(f.email||'').trim().toLowerCase())+field(t('Six-digit code|सहा अंकी कोड'),input('code','','text','autocomplete="one-time-code" pattern="[0-9]{6}" inputmode="numeric" required placeholder="000000"'))+btn(t('Verify|तपासा'),'','','btn btn-block'))}<div class="row">${link(L+'/login',t('Request another code|नवीन कोड मागवा'),'section-link')}</div></section>`)
  }
  if(k==='verify-email')return redirect(L+'/account',cookie(await verifyEmailOtp(e,f,req),dev))
  if(k==='send'){
@@ -121,6 +122,7 @@ async function route(req,e){
   if(req.method==='GET')await metric(e,'visit',k)
   return response
  }
+ if(['send','verify','send-email','verify-email','auth'].includes(k))return redirect(L+'/login')
  if(k==='login'){
   const title=t('Sign in or register|लॉग इन किंवा नोंदणी')
   const fbReady=Boolean(e.FIREBASE_API_KEY&&e.FIREBASE_AUTH_DOMAIN&&e.FIREBASE_PROJECT_ID)

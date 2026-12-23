@@ -125,6 +125,18 @@ test('Email OTP supports local console, single consumption, replay block, prod g
   } catch (err) { prodStatus = err.status }
   equal(prodStatus, 503)
 
+  // HTTP POST /en/send-email renders local dev test code only in local mode; GET redirects cleanly to /en/login
+  const httpRes = await handle(new Request('http://127.0.0.1/en/send-email', {
+    method: 'POST',
+    headers: { origin: 'http://127.0.0.1', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ email: 'browser-dev@example.com' }),
+  }), e)
+  equal(httpRes.status, 200)
+  match(await httpRes.text(), /Local test code:.*<strong>\d{6}<\/strong>/)
+  const getRefresh = await handle(new Request('http://127.0.0.1/en/send-email'), e)
+  equal(getRefresh.status, 303)
+  equal(getRefresh.headers.get('location'), '/en/login')
+
   // Maintenance deletes expired email_otp rows
   e.sqlite.prepare("INSERT OR REPLACE INTO email_otp VALUES('old@example.com','abc',unixepoch()-10,0)").run()
   await maintenance(e)

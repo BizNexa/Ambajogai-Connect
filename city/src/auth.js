@@ -101,7 +101,7 @@ async function sendEmailOtp(e, req, f) {
   const hash = await digest(`${e.OTP_KEY}:email:${email}:${code}`)
   await run(e, 'INSERT OR REPLACE INTO email_otp VALUES(?,?,?,0)', email, hash, now() + 300)
   const provider = String(e.EMAIL_PROVIDER || (dev ? 'console' : '')).toLowerCase()
-  if (dev && provider === 'console') { console.log('Local Email OTP', code); return }
+  if (dev && provider === 'console') { console.log('Local Email OTP', code); return { devCode: code } }
   const subject = 'Your Ambajogai.com login code'
   const text = `Your 6-digit Ambajogai.com verification code is ${code}. It expires in 5 minutes. If you did not request this, you can safely ignore this email.`
   const html = `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:460px;margin:auto;padding:24px;background:#151513;color:#f7f2e8;border-radius:12px;border:1px solid #655438"><h2 style="margin:0 0 12px;color:#e4ba73">Ambajogai.com</h2><p style="margin:0 0 16px;color:#e4ddd0">Your 6-digit verification code:</p><div style="font-size:32px;font-weight:700;letter-spacing:8px;color:#e4ba73;background:#0c0c0b;padding:14px 18px;border-radius:8px;text-align:center">${code}</div><p style="margin:16px 0 0;font-size:13px;color:#a39b8d">Valid for 5 minutes. Never share this code with anyone.</p></div>`
