@@ -4,7 +4,16 @@ const statement = (e, q, ...args) => e.DB.prepare(q).bind(...args)
 const one = (e, q, ...args) => statement(e, q, ...args).first()
 const rows = async (e, q, ...args) => (await statement(e, q, ...args).all()).results
 const run = (e, q, ...args) => statement(e, q, ...args).run()
+class AppError extends Error {
+  constructor(status, en, mr) {
+    super(en)
+    this.status = status
+    this.en = en
+    this.mr = mr || en
+  }
+}
 const assert = (v, status = 400) => { if (!v) throw new Response(null, { status }) }
+const assertMsg = (v, status, en, mr) => { if (!v) throw new AppError(status, en, mr) }
 const token = () => uid() + uid()
 const digest = async v => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v))), n => n.toString(16).padStart(2, '0')).join('')
 const local = (e, url) => e.MODE === 'local' && ['localhost', '127.0.0.1'].includes(url.hostname)
@@ -225,7 +234,7 @@ async function loginWithFirebaseGoogle(e, f, req) {
 }
 
 export {
-  now, uid, one, rows, run, statement, assert, local, log, limit, identity,
+  now, uid, one, rows, run, statement, assert, assertMsg, AppError, local, log, limit, identity,
   send, verify, sendEmailOtp, verifyEmailOtp, verifyFirebaseIdToken, loginWithFirebaseGoogle,
   digest, isRealPhone, isEmail,
 }

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512" role="img" aria-label="The A. Dot-Com Mark — Ambajogai Connect">
+  <title>The A. Dot-Com Mark — Ambajogai Connect</title>
+  <path fill="#161512" fill-rule="evenodd" d="
+          M 38.5 24
+          L 56.5 24
+          L 83 96
+          L 62 96
+          L 58 81
+          A 10.5 10.5 0 0 0 37 81
+          L 33 96
+          L 12 96 Z
+          M 47.5 41
+          L 53.8 59
+          L 41.2 59 Z
+        "/>
+        <!-- Radiant oversized domain sphere (.com anchor) -->
+        <circle cx="96.5" cy="85.5" r="10.5" fill="#a87620"/>
+</svg>

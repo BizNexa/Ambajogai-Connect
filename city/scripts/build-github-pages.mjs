@@ -365,6 +365,11 @@ function rewriteHtml(rawHtml, routePath) {
       return `${attr}="${base}/${lang}${clean}/${query}${hash}"`
     }
   )
+  // 4b. Rewrite JSON "href" inside 24h Instagram stories payload so Story Viewer links work under base path
+  html = html.replace(
+    /"href":"\/(en|mr)(\/[^"]+)"/g,
+    (_, lang, rest) => `"href":"${base}/${lang}${rest.replace(/\/+$/, '')}/"`
+  )
   // 5. Rewrite Open Graph / canonical absolute origin URLs cleanly? Keep origin neutral for testing preview
   return html
 }

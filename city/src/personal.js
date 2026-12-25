@@ -1,5 +1,5 @@
 import { rows, assert } from './auth.js'
-import { modules, profiles, spec, labels, choices, numeric, links, canPost, canReview, oldRecord, allowed, dateValue, catalogLimit, catalogKinds } from './domain.js'
+import { modules, profiles, spec, labels, choices, numeric, links, canPost, canReview, oldRecord, openEditFor, allowed, dateValue, catalogLimit, catalogKinds } from './domain.js'
 import { h, input, hidden, list, btn, field, form, link, stages, stageBadgeClass, actions, svgIcon } from './view.js'
 
 function controls(c, p) {
@@ -57,8 +57,10 @@ async function editor(c, id) {
   }
 
   assert(Object.hasOwn(modules, m) && (p && p.owner !== u.id ? canReview(u, m) : canPost(u, m)), 403)
-  const details = p ? JSON.parse(p.details) : {}
-  const v = p ? { ...p, ...details, starts: dateValue(p.starts), ends: dateValue(p.ends) } : {}
+  const pendingEdit = p && p.status === 'published' ? await openEditFor(e, p.id) : null
+  const activeRec = pendingEdit || p
+  const details = activeRec ? JSON.parse(activeRec.details) : {}
+  const v = activeRec ? { ...activeRec, ...details, starts: dateValue(activeRec.starts), ends: dateValue(activeRec.ends) } : {}
   const parents = ['offers', 'ads'].includes(m)
     ? (await rows(e, `SELECT id,title FROM live WHERE owner=? AND module IN ('business','services','food','education','healthcare','travel') LIMIT 100`, p?.owner || u.id)).map(x => [x.id, x.title])
     : []
@@ -111,13 +113,18 @@ async function editor(c, id) {
         </div>
       </article>
       <p class="cred-note" data-draft-status>${t('Drafts auto-save locally in your browser while you type.|टाइप करताना मसुदा आपोआप तुमच्या ब्राउझरमध्ये जतन होतो.')}</p>
+      ${!p ? `<button type="button" class="btn btn-ghost btn-sm btn-block" data-clear-draft>${t('Clear local draft|मसुदा पुसा')}</button>` : ''}
     </div>
   </aside>`
+
+  const editLiveBanner = p && p.status === 'published'
+    ? `<div class="review-notice edit-pending-banner"><strong>${t('Live version stays online:|सक्रिय आवृत्ती ऑनलाइन राहील:')}</strong> ${t('Your edits are staged for admin approval. Visitors keep seeing the approved version until this edit is approved.|तुमचे बदल प्रशासकाच्या मंजुरीसाठी पाठवले जातील. मंजुरी मिळेपर्यंत जुनी मंजूर जाहिरात लोकांना दिसत राहील.')}${pendingEdit ? ` <span class="badge ${stageBadgeClass(pendingEdit.status)}">${t(stages[pendingEdit.status])}</span>${pendingEdit.reason ? ` — ${h(pendingEdit.reason)}` : ''}` : ''}</div>`
+    : `<p class="review-notice">${t('Your post stays private until a moderator approves and publishes it.|मॉडरेटरची मंजुरी आणि प्रकाशन होईपर्यंत तुमची जाहिरात खाजगी राहील.')}</p>`
 
   return layout(title,
     `<section class="page-banner compact-banner"><span class="eyebrow">${t('Submission form|नोंदणी अर्ज')}</span><h1>${mod(m)}</h1><p>${t('Edits return to review. Only enter contact details you agree to publish.|बदल पुन्हा तपासले जातील. सार्वजनिक संपर्क माहितीच द्या.')}</p></section>` +
     wizardNav +
-    `<p class="review-notice">${t('Your post stays private until a moderator approves and publishes it.|मॉडरेटरची मंजुरी आणि प्रकाशन होईपर्यंत तुमची जाहिरात खाजगी राहील.')}</p>` +
+    editLiveBanner +
     `<div class="post-layout">` +
     form(
       L + '/submit',
@@ -147,9 +154,14 @@ async function editor(c, id) {
 
 async function account(c) {
   const { e, u, L, t, page, pager, cards, mod, layout } = c
-  const posts = await rows(e, "SELECT p.*,(SELECT sum(n) FROM metrics WHERE item=p.id AND kind='view') views FROM posts p WHERE owner=? ORDER BY updated DESC LIMIT 13 OFFSET ?", u.id, (page - 1) * 12)
-  const saved = await rows(e, 'SELECT p.* FROM live p JOIN saved s ON p.id=s.post WHERE s.uid=? ORDER BY p.updated DESC LIMIT 24', u.id)
-  const notes = await rows(e, 'SELECT message,title FROM notices n LEFT JOIN posts p ON n.post=p.id WHERE uid=? ORDER BY n.id DESC LIMIT 20', u.id)
+  const [posts, saved, notes, openEdits] = await Promise.all([
+    rows(e, "SELECT p.*,(SELECT sum(n) FROM metrics WHERE item=p.id AND kind='view') views FROM posts p WHERE owner=? ORDER BY updated DESC LIMIT 13 OFFSET ?", u.id, (page - 1) * 12),
+    rows(e, 'SELECT p.* FROM live p JOIN saved s ON p.id=s.post WHERE s.uid=? ORDER BY p.updated DESC LIMIT 24', u.id),
+    rows(e, 'SELECT message,title FROM notices n LEFT JOIN posts p ON n.post=p.id WHERE uid=? ORDER BY n.id DESC LIMIT 20', u.id),
+    rows(e, "SELECT id,post,title,status,reason,version,updated FROM post_edits WHERE owner=? AND status IN ('pending','review','changes','rejected') ORDER BY updated DESC LIMIT 30", u.id),
+  ])
+  const editByPost = new Map()
+  for (const ed of openEdits) if (!editByPost.has(ed.post)) editByPost.set(ed.post, ed)
   const title = t('My account|माझे खाते')
   const profilePost = posts.find(p => profiles.includes(p.module))
   const completeness = profilePost ? profileCompleteness(profilePost) : null
@@ -173,15 +185,22 @@ async function account(c) {
       <p><small>${t('Add photos, address, opening hours, contact & menu/catalogue to build instant local trust.|विश्वास वाढवण्यासाठी फोटो, पत्ता, वेळ, संपर्क व मेनू/यादी जोडा.')}</small></p>
     </div>` : '') +
     `<section class="section-block compact"><h2>${t('My listings|माझ्या जाहिराती')}</h2>` +
-    (posts.slice(0, 12).map(p => `<article class="panel account-listing">
+    (posts.slice(0, 12).map(p => {
+      const ed = editByPost.get(p.id)
+      const editNote = ed
+        ? `<div class="review-notice edit-pending-banner"><span class="badge ${stageBadgeClass(ed.status)}">${t('Edit:|बदल:')} ${t(stages[ed.status])}</span> ${h(ed.title)}${ed.reason ? ` — ${h(ed.reason)}` : ''}${['pending', 'review', 'changes'].includes(ed.status) ? ' ' + form(L + '/withdraw-edit', hidden('editId', ed.id) + btn(t('Withdraw edit|बदल मागे घ्या'), '', '', 'btn btn-ghost btn-sm'), 'class="inline-form"') : ''}</div>`
+        : ''
+      return `<article class="panel account-listing">
       <div class="account-listing-head">
         <small>${h(mod(p.module))} · ${p.views || 0} ${t('views|वेळा पाहिले')}</small>
         <span class="badge ${stageBadgeClass(p.status)}">${t(stages[p.status])}</span>
       </div>
       <h3>${h(p.title)}</h3>
       ${p.reason ? `<p>${h(p.reason)}</p>` : ''}
+      ${editNote}
       ${controls(c, p)}
-    </article>`).join('') || `<div class="empty"><h3>${t('No submissions yet|अजून कोणतीही जाहिरात नाही')}</h3><p>${t('Share a local item, home, job, event or business profile for free.|वस्तू, घर, नोकरी, कार्यक्रम किंवा व्यवसाय प्रोफाइल मोफत पोस्ट करा.')}</p>${link(L + '/post', t('Create your first listing →|पहिली जाहिरात द्या →'), 'btn btn-sm')}</div>`) +
+    </article>`
+    }).join('') || `<div class="empty"><h3>${t('No submissions yet|अजून कोणतीही जाहिरात नाही')}</h3><p>${t('Share a local item, home, job, event or business profile for free.|वस्तू, घर, नोकरी, कार्यक्रम किंवा व्यवसाय प्रोफाइल मोफत पोस्ट करा.')}</p>${link(L + '/post', t('Create your first listing →|पहिली जाहिरात द्या →'), 'btn btn-sm')}</div>`) +
     pager(posts.length > 12) + `</section>` +
     `<section class="section-block compact"><h2>${t('Notifications|सूचना')}</h2>` +
     (notes.map(n => `<div class="notice-row"><strong>${h(n.title || t('Account|खाते'))}</strong> · ${h(n.message.replace(/^\w+/, k => Object.hasOwn(stages, k) ? t(stages[k]) : k))}</div>`).join('') || `<p>${t('No notifications yet.|अद्याप सूचना नाहीत.')}</p>`) + `</section>` +

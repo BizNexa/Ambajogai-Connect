@@ -19,14 +19,18 @@ function showToast(message, ms = 2600) {
   showToast.t = setTimeout(() => toast.classList.remove('show'), ms)
 }
 
-// ─── Daylight Warm-Ivory / Dark Black-and-Gold Theme Toggle ───
+// ─── Daylight Warm-Ivory / Dark Black-and-Gold Theme Toggle (SSR cookie + localStorage = zero flash!) ───
 const THEME_KEY = 'ag-theme'
 const applyTheme = mode => {
   if (mode === 'light') document.documentElement.dataset.theme = 'light'
   else delete document.documentElement.dataset.theme
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute('content', mode === 'light' ? '#faf6ee' : '#0c0c0b')
+  for (const b of document.querySelectorAll('[data-theme-toggle]')) b.setAttribute('aria-pressed', mode === 'light' ? 'true' : 'false')
 }
 try {
-  const savedTheme = localStorage.getItem(THEME_KEY)
+  const cookieMatch = document.cookie.match(/(?:^|;\s*)ag_theme=(light|dark)(?:;|$)/)?.[1]
+  const savedTheme = cookieMatch || localStorage.getItem(THEME_KEY)
   if (savedTheme === 'light' || savedTheme === 'dark') applyTheme(savedTheme)
 } catch {}
 for (const btn of document.querySelectorAll('[data-theme-toggle]')) {
@@ -34,35 +38,12 @@ for (const btn of document.querySelectorAll('[data-theme-toggle]')) {
     const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
     applyTheme(next)
     try { localStorage.setItem(THEME_KEY, next) } catch {}
+    document.cookie = `ag_theme=${next}; Path=/; Max-Age=31536000; SameSite=Lax`
     showToast(next === 'light' ? (mr ? 'उजळ थीम सुरू' : 'Daylight theme on') : (mr ? 'गडद थीम सुरू' : 'Dark theme on'))
   })
 }
 
-// ─── Persistent Location Picker (header) ───
-const LOC_KEY = 'ag-loc'
-const locPicker = document.querySelector('[data-loc-picker]')
-if (locPicker) {
-  try {
-    const cur = new URLSearchParams(location.search).get('location')
-    const saved = localStorage.getItem(LOC_KEY)
-    if (!cur && saved && [...locPicker.options].some(o => o.value === saved)) locPicker.value = saved
-  } catch {}
-  locPicker.addEventListener('change', () => {
-    const val = locPicker.value
-    try { if (val) localStorage.setItem(LOC_KEY, val); else localStorage.removeItem(LOC_KEY) } catch {}
-    const u = new URL(location.href)
-    if (/\/(search|business|food|market|property|jobs|services|news|events|education|healthcare|travel|community|offers|ads)\/?$/.test(u.pathname)) {
-      if (val) u.searchParams.set('location', val); else u.searchParams.delete('location')
-      u.searchParams.delete('page')
-      location.href = u.toString()
-    } else if (val) {
-      const target = locPicker.getAttribute('data-search-url') || ('/' + lang + '/search')
-      location.href = target + '?location=' + encodeURIComponent(val)
-    }
-  })
-}
-
-// ─── Live Search Suggestions via datalist + recent search memory ───
+// ─── Live Search Suggestions via datalist ───
 const query = document.querySelector('input[list="ideas"]')
 let timer, controller
 query?.addEventListener('input', () => {
@@ -85,17 +66,194 @@ query?.addEventListener('input', () => {
   }, 240)
 })
 
-// Attach remembered location on hero search submit when not already set
-for (const f of document.querySelectorAll('form.search')) {
-  f.addEventListener('submit', () => {
-    try {
-      const loc = localStorage.getItem(LOC_KEY)
-      if (loc && !f.querySelector('input[name="location"]')) {
-        const hi = document.createElement('input')
-        hi.type = 'hidden'; hi.name = 'location'; hi.value = loc
-        f.append(hi)
+// Strip blank inputs from GET filter forms so URLs stay clean and readable
+for (const f of document.querySelectorAll('form[data-filter-form]')) {
+  const errEl = f.querySelector('[data-filter-error]')
+  const setErr = (msg, els = []) => {
+    f.querySelectorAll('[aria-invalid]').forEach(x => x.removeAttribute('aria-invalid'))
+    if (errEl) { errEl.textContent = msg; errEl.hidden = !msg }
+    els.forEach(x => x?.setAttribute('aria-invalid', 'true'))
+  }
+  const validateFilters = () => {
+    const minEl = f.querySelector('[name="min"]')
+    const maxEl = f.querySelector('[name="max"]')
+    const numFields = [...f.querySelectorAll('[name="min"],[name="max"],[name="beds"],[name="size"]')]
+    for (const el of numFields) {
+      const v = el.value.trim()
+      if (v && !/^\d{1,11}$/.test(v)) {
+        const msg = mr ? 'कृपया शून्य किंवा त्यापेक्षा जास्त पूर्ण संख्या टाका.' : 'Please enter a whole number (0 or more).'
+        setErr(msg, [el]); return false
       }
-    } catch {}
+    }
+    const minV = minEl?.value.trim(), maxV = maxEl?.value.trim()
+    if (minV && maxV && Number(minV) > Number(maxV)) {
+      const msg = mr ? 'किमान किंमत कमाल किमतीपेक्षा जास्त असू शकत नाही.' : 'Minimum price cannot exceed maximum price.'
+      setErr(msg, [minEl, maxEl]); return false
+    }
+    setErr('')
+    return true
+  }
+  f.addEventListener('input', validateFilters)
+  f.addEventListener('submit', e => {
+    if (!validateFilters()) {
+      e.preventDefault()
+      f.querySelector('[aria-invalid]')?.focus()
+      return
+    }
+    for (const el of f.querySelectorAll('input,select')) {
+      if (!el.value || !el.value.trim()) el.disabled = true
+    }
+    setTimeout(() => f.querySelectorAll('input:disabled,select:disabled').forEach(el => { el.disabled = false }), 100)
+  })
+}
+
+// ─── Instagram-Style 24-Hour Live Stories Viewer (CSP-safe, zero inline JS) ───
+const igViewer = document.querySelector('#ig-story-viewer')
+const igDataEl = document.querySelector('#ig-story-data')
+if (igViewer && igDataEl) {
+  let stories = []
+  try { stories = JSON.parse(igDataEl.textContent || '[]') } catch {}
+  const SEEN_KEY = 'ag-stories-seen'
+  const readSeen = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') } catch { return {} } }
+  const markSeen = id => {
+    const map = readSeen()
+    const cutoff = Date.now() - 86400 * 1000
+    for (const [k, ts] of Object.entries(map)) if (ts < cutoff) delete map[k]
+    map[id] = Date.now()
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(map)) } catch {}
+    for (const el of document.querySelectorAll(`[data-story-id="${id}"]`)) el.classList.add('is-seen')
+  }
+  const seenInit = readSeen()
+  for (const el of document.querySelectorAll('[data-story-id]')) {
+    const id = el.getAttribute('data-story-id')
+    if (seenInit[id] && Date.now() - seenInit[id] < 86400 * 1000) el.classList.add('is-seen')
+  }
+
+  const progRow = igViewer.querySelector('[data-ig-progress]')
+  const avEl = igViewer.querySelector('[data-ig-avatar]')
+  const titleEl = igViewer.querySelector('[data-ig-title]')
+  const metaEl = igViewer.querySelector('[data-ig-meta]')
+  const imgEl = igViewer.querySelector('[data-ig-img]')
+  const vidEl = igViewer.querySelector('[data-ig-video]')
+  const fbEl = igViewer.querySelector('[data-ig-fallback]')
+  const priceEl = igViewer.querySelector('[data-ig-price]')
+  const excerptEl = igViewer.querySelector('[data-ig-excerpt]')
+  const linkEl = igViewer.querySelector('[data-ig-link]')
+  const callEl = igViewer.querySelector('[data-ig-call]')
+  const waEl = igViewer.querySelector('[data-ig-wa]')
+  const pauseBtn = igViewer.querySelector('[data-ig-pause]')
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  const tracks = stories.map(() => {
+    const tr = document.createElement('span')
+    tr.className = 'ig-progress-track'
+    const fill = document.createElement('span')
+    fill.className = 'ig-progress-fill'
+    tr.append(fill)
+    progRow.append(tr)
+    return { tr, fill }
+  })
+
+  let curIdx = 0, paused = false, elapsed = 0, tickTimer = null, lastOpener = null
+  const DURATION = 6000
+
+  const stopTimer = () => { clearInterval(tickTimer); tickTimer = null }
+  const startTimer = () => {
+    stopTimer()
+    if (paused || reduceMotion || igViewer.hidden) return
+    const st = stories[curIdx]
+    if (st?.video) return
+    tickTimer = setInterval(() => {
+      elapsed += 100
+      const pct = Math.min(100, (elapsed / DURATION) * 100)
+      tracks[curIdx].fill.style.width = pct + '%'
+      if (elapsed >= DURATION) {
+        if (curIdx < stories.length - 1) showStory(curIdx + 1)
+        else closeViewer()
+      }
+    }, 100)
+  }
+
+  const showStory = i => {
+    if (!stories.length) return
+    curIdx = Math.max(0, Math.min(stories.length - 1, i))
+    elapsed = 0
+    const st = stories[curIdx]
+    markSeen(st.id)
+    tracks.forEach(({ tr, fill }, idx) => {
+      tr.classList.toggle('done', idx < curIdx)
+      fill.style.width = idx < curIdx ? '100%' : '0%'
+    })
+    avEl.src = st.thumb || '/assets/mark.svg'
+    titleEl.textContent = st.title
+    metaEl.textContent = `${st.module} · ${st.area} · ${st.leftFull}`
+    vidEl.pause(); vidEl.removeAttribute('src'); vidEl.hidden = true
+    imgEl.hidden = true; fbEl.hidden = true
+    if (st.video) {
+      vidEl.src = st.video; vidEl.hidden = false
+      vidEl.onended = () => { if (curIdx < stories.length - 1) showStory(curIdx + 1); else closeViewer() }
+      vidEl.play().catch(() => {})
+    } else if (st.image) {
+      imgEl.src = st.image; imgEl.alt = st.title; imgEl.hidden = false
+    } else {
+      fbEl.textContent = st.title; fbEl.hidden = false
+    }
+    if (st.price) { priceEl.textContent = st.price; priceEl.hidden = false } else { priceEl.hidden = true }
+    excerptEl.textContent = st.excerpt
+    linkEl.href = st.href
+    if (st.contact) { callEl.href = 'tel:+91' + st.contact; callEl.hidden = false } else { callEl.hidden = true }
+    if (st.whatsapp) { waEl.href = 'https://wa.me/91' + st.whatsapp; waEl.hidden = false } else { waEl.hidden = true }
+    startTimer()
+  }
+
+  const closeViewer = () => {
+    if (igViewer.hidden) return
+    stopTimer()
+    vidEl.pause()
+    igViewer.hidden = true
+    document.body.classList.remove('drawer-open')
+    lastOpener?.focus()
+  }
+
+  const togglePause = () => {
+    paused = !paused
+    pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false')
+    pauseBtn.textContent = paused ? '▶' : '❚❚'
+    if (paused) { stopTimer(); vidEl.pause() } else { startTimer(); if (!vidEl.hidden) vidEl.play().catch(() => {}) }
+  }
+
+  for (const trigger of document.querySelectorAll('[data-ig-story]')) {
+    trigger.addEventListener('click', e => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+      e.preventDefault()
+      lastOpener = trigger
+      paused = false
+      pauseBtn.setAttribute('aria-pressed', 'false')
+      pauseBtn.textContent = '❚❚'
+      igViewer.hidden = false
+      document.body.classList.add('drawer-open')
+      showStory(Number(trigger.getAttribute('data-ig-story')) || 0)
+      igViewer.querySelector('[data-ig-close]')?.focus()
+    })
+  }
+  igViewer.querySelectorAll('[data-ig-close]').forEach(b => b.addEventListener('click', closeViewer))
+  igViewer.querySelectorAll('[data-ig-prev]').forEach(b => b.addEventListener('click', () => showStory(curIdx - 1)))
+  igViewer.querySelectorAll('[data-ig-next]').forEach(b => b.addEventListener('click', () => {
+    if (curIdx < stories.length - 1) showStory(curIdx + 1); else closeViewer()
+  }))
+  pauseBtn?.addEventListener('click', togglePause)
+  igViewer.addEventListener('click', e => { if (e.target === igViewer) closeViewer() })
+  igViewer.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { closeViewer(); return }
+    if (e.key === 'ArrowLeft') { showStory(curIdx - 1); return }
+    if (e.key === 'ArrowRight') { if (curIdx < stories.length - 1) showStory(curIdx + 1); else closeViewer(); return }
+    if (e.key === ' ') { e.preventDefault(); togglePause(); return }
+    if (e.key === 'Tab') {
+      const focusable = [...igViewer.querySelectorAll('a[href]:not([hidden]),button:not([hidden]):not(:disabled)')].filter(el => el.offsetParent !== null)
+      const first = focusable[0], last = focusable.at(-1)
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus() }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus() }
+    }
   })
 }
 
@@ -193,6 +351,13 @@ filterToggles.forEach(b => b.addEventListener('click', () => {
   } else closeFilters()
 }))
 filterSheet?.addEventListener('click', e => { if (e.target.closest('[data-filter-close]')) closeFilters() })
+filterSheet?.addEventListener('keydown', e => {
+  if (e.key !== 'Tab') return
+  const focusable = [...filterSheet.querySelectorAll('.filter-sheet-panel a[href],.filter-sheet-panel button:not(:disabled),.filter-sheet-panel input:not([type="hidden"]):not(:disabled),.filter-sheet-panel select:not(:disabled)')]
+  const first = focusable[0], last = focusable.at(-1)
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus() }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus() }
+})
 
 // ─── Photo Gallery Counter + Lightbox Viewer ───
 const lightbox = document.querySelector('#lightbox')
@@ -224,6 +389,13 @@ if (lightbox && lbBtns.length) {
   lightbox.querySelector('[data-lb-prev]')?.addEventListener('click', () => show(idx - 1))
   lightbox.querySelector('[data-lb-next]')?.addEventListener('click', () => show(idx + 1))
   lightbox.addEventListener('click', e => { if (e.target === lightbox) closeLb() })
+  lightbox.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return
+    const focusable = [...lightbox.querySelectorAll('button:not(:disabled)')]
+    const first = focusable[0], last = focusable.at(-1)
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus() }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus() }
+  })
   document.addEventListener('keydown', e => {
     if (lightbox.hidden) return
     if (e.key === 'Escape') closeLb()
@@ -268,9 +440,30 @@ if (wizard) {
   }
   updatePreview()
 
+  const validateWizard = () => {
+    const priceEl = wizard.querySelector('[name="price"]')
+    const salMaxEl = wizard.querySelector('[name="salaryMax"]')
+    if (salMaxEl) {
+      salMaxEl.setCustomValidity('')
+      const minV = priceEl?.value.trim(), maxV = salMaxEl.value.trim()
+      if (maxV && minV && Number(maxV) < Number(minV)) {
+        salMaxEl.setCustomValidity(mr ? 'कमाल मासिक पगार किमान पगारापेक्षा कमी असू शकत नाही.' : 'Maximum monthly salary cannot be less than minimum salary.')
+      }
+    }
+    const startsEl = wizard.querySelector('[name="starts"]')
+    const endsEl = wizard.querySelector('[name="ends"]')
+    if (endsEl) {
+      endsEl.setCustomValidity('')
+      const sV = startsEl?.value, eV = endsEl.value
+      if (sV && eV && eV <= sV) {
+        endsEl.setCustomValidity(mr ? 'शेवटची तारीख सुरुवातीच्या तारखेनंतरची असावी.' : 'End date must be after the start date.')
+      }
+    }
+  }
   let draftTimer
   wizard.addEventListener('input', () => {
     updatePreview()
+    validateWizard()
     if (!key || !key.endsWith('-new')) return
     clearTimeout(draftTimer)
     draftTimer = setTimeout(() => {
@@ -285,7 +478,16 @@ if (wizard) {
       } catch {}
     }, 600)
   })
-  wizard.addEventListener('submit', () => {
+  document.querySelector('[data-clear-draft]')?.addEventListener('click', () => {
+    try { if (key) localStorage.removeItem(key) } catch {}
+    wizard.reset()
+    updatePreview()
+    if (statusEl) statusEl.textContent = mr ? 'स्थानिक मसुदा पुसला.' : 'Local draft cleared.'
+    showToast(mr ? 'मसुदा पुसला' : 'Draft cleared')
+  })
+  wizard.addEventListener('submit', e => {
+    validateWizard()
+    if (!wizard.checkValidity()) { e.preventDefault(); wizard.reportValidity(); return }
     try { if (key) localStorage.removeItem(key) } catch {}
   })
 

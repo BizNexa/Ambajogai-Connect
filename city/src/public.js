@@ -1,6 +1,6 @@
 import { one, rows, run, assert } from './auth.js'
 import { modules, profiles, labels, choices, links, dateValue } from './domain.js'
-import { h, input, hidden, list, btn, field, form, link, catalogView, svgIcon, MODULE_IMAGES, relTime, endsIn } from './view.js'
+import { h, input, hidden, list, btn, field, form, link, catalogView, svgIcon, MODULE_IMAGES, relTime, endsIn, cleanParams, TERM_LABELS } from './view.js'
 
 const metric = (e, kind, item) =>
   run(e, `INSERT INTO metrics VALUES(date('now','+330 minutes'),?,?,1) ON CONFLICT(day,kind,item) DO UPDATE SET n=n+1`, kind, item)
@@ -42,14 +42,29 @@ const SAFETY_TIPS = {
 async function browse(c, m, suggest = false) {
   const { q, e, page, t, L, nav, mod, cards, pager, places, cats, layout, name, href } = c
   const where = ['1'], args = [], add = (cond, arg) => { where.push(cond); args.push(arg) }
+  const filterErrors = [], invalidFields = new Set()
   if (m) add('module=?', m)
-  if (q.location) { where.push('(location=? OR location IN (SELECT id FROM locations WHERE parent=?))'); args.push(q.location, q.location) }
-  if (q.category) { where.push('(category=? OR category IN (SELECT id FROM categories WHERE parent=? AND active=1))'); args.push(q.category, q.category) }
+  if (q.location && /^\d{1,11}$/.test(q.location)) { where.push('(location=? OR location IN (SELECT id FROM locations WHERE parent=?))'); args.push(q.location, q.location) }
+  if (q.category && /^\d{1,11}$/.test(q.category)) { where.push('(category=? OR category IN (SELECT id FROM categories WHERE parent=? AND active=1))'); args.push(q.category, q.category) }
+  const numLabels = {
+    min: ['Minimum price', 'किमान किंमत'],
+    max: ['Maximum price', 'कमाल किंमत'],
+    beds: ['Minimum bedrooms', 'किमान शयनकक्ष'],
+    size: ['Minimum size', 'किमान क्षेत्रफळ'],
+  }
   for (const k of ['min', 'max', 'beds', 'size']) {
-    if (q[k]) {
-      assert(/^\d{1,11}$/.test(q[k]))
-      add(({ min: 'price>=?', max: 'price<=?', beds: "CAST(json_extract(details,'$.beds') AS INTEGER)>=?", size: "CAST(json_extract(details,'$.size') AS INTEGER)>=?" })[k], +q[k])
+    if (q[k] !== undefined && String(q[k]).trim() !== '') {
+      if (!/^\d{1,11}$/.test(String(q[k]).trim())) {
+        invalidFields.add(k)
+        filterErrors.push(t(`${numLabels[k][0]} must be a whole number (0 or more).|${numLabels[k][1]} शून्य किंवा त्यापेक्षा जास्त पूर्ण संख्या असावी.`))
+      } else {
+        add(({ min: 'price>=?', max: 'price<=?', beds: "CAST(json_extract(details,'$.beds') AS INTEGER)>=?", size: "CAST(json_extract(details,'$.size') AS INTEGER)>=?" })[k], +q[k])
+      }
     }
+  }
+  if (!invalidFields.has('min') && !invalidFields.has('max') && q.min && q.max && Number(q.min) > Number(q.max)) {
+    invalidFields.add('min'); invalidFields.add('max')
+    filterErrors.push(t('Minimum price cannot exceed maximum price.|किमान किंमत कमाल किमतीपेक्षा जास्त असू शकत नाही.'))
   }
   for (const k of ['cuisine', 'qualification', 'terms', 'employment', 'condition', 'furnishing']) {
     if (q[k]) add(`instr(lower(json_extract(details,'$.${k}')),lower(?))`, q[k].slice(0, 75))
@@ -61,7 +76,19 @@ async function browse(c, m, suggest = false) {
     add(`(instr(lower(${expr}),lower(?)) ${hits.length ? 'OR module IN (' + hits.map(k => `'${k}'`).join(',') + ')' : ''})`, term)
   }
   const sort = q.sort === 'latest' ? 'updated DESC' : { low: 'price IS NULL,price', high: 'price DESC', soon: 'starts' }[q.sort]
-  const posts = await rows(e, `SELECT * FROM live WHERE ${where.join(' AND ')} ORDER BY ${typeof sort === 'string' ? sort : 'featured DESC,updated DESC'},id LIMIT ? OFFSET ?`, ...args, suggest ? 6 : 13, (page - 1) * 12)
+  const queryInvalid = filterErrors.length > 0
+  if (suggest && queryInvalid) return Response.json([], { status: 400 })
+  const [posts, locList, catList, promos, iconCats] = await Promise.all([
+    queryInvalid ? Promise.resolve([]) : rows(e, `SELECT * FROM live WHERE ${where.join(' AND ')} ORDER BY ${typeof sort === 'string' ? sort : 'featured DESC,updated DESC'},id LIMIT ? OFFSET ?`, ...args, suggest ? 6 : 13, (page - 1) * 12),
+    suggest ? Promise.resolve([]) : places(),
+    !suggest && m ? cats(m) : Promise.resolve([]),
+    !suggest && ['business', 'food', 'services'].includes(m) && page === 1 && !queryInvalid
+      ? rows(e, `SELECT p.* FROM live p JOIN live b ON b.id=p.parent WHERE p.module='ads' AND json_extract(p.details,'$.placement')='Directory' AND b.module=? ORDER BY p.featured DESC,p.updated DESC LIMIT 3`, m)
+      : Promise.resolve([]),
+    !suggest && m && !q.category && page === 1
+      ? rows(e, `SELECT c.id,c.en,c.mr,c.icon FROM categories c LEFT JOIN categories p ON p.id=c.parent WHERE c.module=? AND c.active=1 AND c.icon<>'' AND (c.parent IS NULL OR p.active=1) ORDER BY c.rank,c.id LIMIT 18`, m)
+      : Promise.resolve([]),
+  ])
   if (suggest) return Response.json(posts.map(p => ({ title: name(p), url: href(p), category: mod(p.module) })))
   if (search && posts.length) await metric(e, 'search', posts[0].module)
 
@@ -70,7 +97,10 @@ async function browse(c, m, suggest = false) {
   const bannerImg = m ? MODULE_IMAGES[m] : '/city.jpg'
 
   // Quick 1-tap filter chips tailored per module (OLX / 99acres / Apna style)
-  const chipUrl = patch => L + '/' + (m || 'search') + '?' + new URLSearchParams({ ...q, page: '1', ...patch })
+  const chipUrl = patch => {
+    const qs = cleanParams({ ...q, page: '1', ...patch }).toString()
+    return L + '/' + (m || 'search') + (qs ? '?' + qs : '')
+  }
   const quickFilterDefs = m === 'property'
     ? [['All|सर्व', { terms: '', beds: '' }], ['Rent|भाडे', { terms: 'Rent' }], ['Sale|विक्री', { terms: 'Sale' }], ['Lease|करार', { terms: 'Lease' }], ['2+ BHK|२+ खोल्या', { beds: '2' }], ['Newest|नवीन', { sort: 'latest' }]]
     : m === 'market'
@@ -79,39 +109,47 @@ async function browse(c, m, suggest = false) {
         ? [['All|सर्व', { employment: '', sort: '' }], ['Full time|पूर्णवेळ', { employment: 'Full' }], ['Part time|अर्धवेळ', { employment: 'Part' }], ['Highest pay|जास्त पगार', { sort: 'high' }], ['Newest|नवीन', { sort: 'latest' }]]
         : [['All|सर्व', { sort: '', module: m || '' }], ['Newest|नवीन', { sort: 'latest' }], ['Price ↑|किंमत ↑', { sort: 'low' }], ['Price ↓|किंमत ↓', { sort: 'high' }]]
 
-  const activeFilterKeys = ['q', 'category', 'module', 'location', 'min', 'max', 'beds', 'size', 'terms', 'condition', 'cuisine', 'qualification', 'employment', 'sort'].filter(k => q[k])
+  const sheetFilterKeys = ['category', 'module', 'location', 'min', 'max', 'beds', 'size', 'terms', 'condition', 'cuisine', 'qualification', 'employment', 'sort'].filter(k => q[k])
+  const activeFilterKeys = ['q', ...sheetFilterKeys].filter(k => q[k])
   const quickChipRow = `<div class="chip-rail" role="region" aria-label="${t('Quick filters|जलद गाळणी')}">
     <button class="filter-chip filter-toggle-btn" type="button" data-filter-toggle aria-expanded="false" aria-controls="filter-sheet">
-      ${svgIcon('sliders', 14)} ${t('Filters|गाळणी')}${activeFilterKeys.length ? ` <b class="filter-count">${activeFilterKeys.length}</b>` : ''}
+      ${svgIcon('sliders', 14)} ${t('Filters|गाळणी')}${sheetFilterKeys.length ? ` <b class="filter-count">${sheetFilterKeys.length}</b>` : ''}
     </button>
     ${quickFilterDefs.map(([lbl, patch]) => {
       const isActive = Object.entries(patch).every(([k, v]) => (q[k] || '') === v)
-      return `<a class="filter-chip${isActive ? ' active' : ''}" href="${h(chipUrl(patch))}">${t(lbl)}</a>`
+      return `<a class="filter-chip${isActive ? ' active' : ''}"${isActive ? ' aria-current="true"' : ''} href="${h(chipUrl(patch))}">${t(lbl)}</a>`
     }).join('')}
   </div>`
 
-  // Active filter removable pills
-  const locList = await places()
-  const catList = m ? await cats(m) : []
+  // Localized active filter removable pills
+  const sortLabels = { low: 'Price ↑|किंमत ↑', high: 'Price ↓|किंमत ↓', soon: 'By date|तारखेनुसार', latest: 'Newest|नवीन' }
   const labelFor = (k, v) => {
     if (k === 'location') return locList.find(([id]) => String(id) === String(v))?.[1] || v
     if (k === 'category') return catList.find(([id]) => String(id) === String(v))?.[1] || v
     if (k === 'module') return mod(v) || v
-    if (k === 'min') return 'Min ₹' + v
-    if (k === 'max') return 'Max ₹' + v
-    if (k === 'beds') return v + '+ BHK'
-    if (k === 'size') return v + '+ sq ft'
+    if (k === 'min') return t(`Min ₹${v}|किमान ₹${v}`)
+    if (k === 'max') return t(`Max ₹${v}|कमाल ₹${v}`)
+    if (k === 'beds') return t(`${v}+ BHK|${v}+ खोल्या`)
+    if (k === 'size') return t(`${v}+ sq ft|${v}+ चौ. फूट`)
+    if (k === 'sort') return t(sortLabels[v] || v)
+    if (['terms', 'condition', 'employment'].includes(k) && TERM_LABELS[v]) return t(TERM_LABELS[v])
+    if (k === 'q') return `"${v}"`
     return v
   }
   const activePills = activeFilterKeys.length
     ? `<div class="active-pills">${activeFilterKeys.map(k => {
         const next = { ...q }; delete next[k]; delete next.page
-        const qs = new URLSearchParams(next).toString()
-        return `<a class="active-pill" href="${h(L + '/' + (m || 'search') + (qs ? '?' + qs : ''))}">${h(labelFor(k, q[k]))} ${svgIcon('close', 12)}</a>`
+        const qs = cleanParams(next).toString()
+        return `<a class="active-pill" href="${h(L + '/' + (m || 'search') + (qs ? '?' + qs : ''))}" aria-label="${h(t('Remove filter|गाळणी काढा') + ': ' + labelFor(k, q[k]))}">${h(labelFor(k, q[k]))} ${svgIcon('close', 12)}</a>`
       }).join('')}${link(L + '/' + (m || 'search'), t('Clear all|सर्व काढा'), 'section-link')}</div>`
     : ''
 
+  const errorBanner = queryInvalid
+    ? `<div class="review-notice auth-error" role="alert"><strong>${t('Check your filters:|गाळणी तपासा:')}</strong> ${filterErrors.map(h).join(' ')} ${link(L + '/' + (m || 'search'), t('Reset filters|गाळणी पूर्ववत करा'), 'section-link')}</div>`
+    : ''
+
   // Single canonical `q` preserved as hidden input inside filter sheet (no duplicate search box!)
+  const numAttr = k => `min="0" step="1" inputmode="numeric"${invalidFields.has(k) ? ' aria-invalid="true"' : ''}`
   const filters = `<div class="filter-sheet-layer" id="filter-sheet" hidden>
     <button class="drawer-scrim" type="button" data-filter-close aria-label="${t('Close filters|गाळणी बंद करा')}"></button>
     <div class="filter-sheet-panel" role="dialog" aria-modal="true" aria-label="${t('Filter listings|जाहिराती गाळा')}">
@@ -119,14 +157,15 @@ async function browse(c, m, suggest = false) {
         <strong>${t('Filter & sort listings|गाळणी व क्रमवारी')}</strong>
         <button class="drawer-close" type="button" data-filter-close aria-label="${t('Close filters|गाळणी बंद करा')}">×</button>
       </div>
-      <form class="filters">
+      <form class="filters" data-filter-form>
         ${search ? hidden('q', search) : ''}
         ${m ? field(t('Category|प्रकार'), list('category', catList, q.category, t('All categories|सर्व प्रकार'))) : field(t('Section|विभाग'), list('module', nav.map(k => [k, mod(k)]), q.module, t('All sections|सर्व विभाग')))}
         ${field(t('Area|परिसर'), list('location', locList, q.location, t('All areas|सर्व परिसर')))}
-        ${['market', 'property', 'jobs', 'offers', ''].includes(m) ? ['min', 'max'].map((k, i) => field(t(i ? 'Max ₹|कमाल ₹' : 'Min ₹|किमान ₹'), input(k, q[k], 'number', 'min="0"'))).join('') : ''}
-        ${m === 'property' ? field(t('Terms|अट'), list('terms', choices(m, 'terms').map(x => [x.split('|')[0], t(x)]), q.terms, t('All terms|सर्व व्यवहार'))) + field(t('Min bedrooms|किमान शयनकक्ष'), input('beds', q.beds, 'number', 'min="0"')) + field(t('Min size (sq ft)|किमान क्षेत्रफळ'), input('size', q.size, 'number', 'min="0"')) : ''}
-        ${m === 'jobs' ? field(t(labels.qualification), input('qualification', q.qualification)) + field(t(labels.employment), input('employment', q.employment)) : m === 'food' ? field(t(labels.cuisine), input('cuisine', q.cuisine)) : m === 'market' ? field(t('Condition|स्थिती'), list('condition', choices(m, 'condition').map(x => [x.split('|')[0], t(x)]), q.condition, t('Any condition|सर्व स्थिती'))) : ''}
+        ${['market', 'property', 'jobs', 'offers', ''].includes(m) ? ['min', 'max'].map((k, i) => field(t(i ? 'Max ₹|कमाल ₹' : 'Min ₹|किमान ₹'), input(k, q[k], 'number', numAttr(k)))).join('') : ''}
+        ${m === 'property' ? field(t('Terms|अट'), list('terms', choices(m, 'terms').map(x => [x.split('|')[0], t(x)]), q.terms, t('All terms|सर्व व्यवहार'))) + field(t('Min bedrooms|किमान शयनकक्ष'), input('beds', q.beds, 'number', numAttr('beds'))) + field(t('Min size (sq ft)|किमान क्षेत्रफळ (चौ. फूट)'), input('size', q.size, 'number', numAttr('size'))) : ''}
+        ${m === 'jobs' ? field(t(labels.qualification), input('qualification', q.qualification, 'text', `placeholder="${t('e.g. Graduate, ITI|उदा. पदवीधर, ITI')}"`)) + field(t(labels.employment), input('employment', q.employment, 'text', `placeholder="${t('Full time / Part time|पूर्णवेळ / अर्धवेळ')}"`)) : m === 'food' ? field(t(labels.cuisine), input('cuisine', q.cuisine, 'text', `placeholder="${t('e.g. Maharashtrian, South Indian|उदा. महाराष्ट्रीयन')}"`)) : m === 'market' ? field(t('Condition|स्थिती'), list('condition', choices(m, 'condition').map(x => [x.split('|')[0], t(x)]), q.condition, t('Any condition|सर्व स्थिती'))) : ''}
         ${field(t('Sort|क्रम'), list('sort', [['low', t('Price ↑|किंमत ↑')], ['high', t('Price ↓|किंमत ↓')], ['soon', t('By date|तारखेनुसार')], ['latest', t('Newest|नवीन')]], q.sort, t('Featured|निवडक')))}
+        <p class="auth-error filter-inline-err" data-filter-error hidden role="alert"></p>
         <div class="filters-actions">
           ${link(L + '/' + (m || 'search'), t('Clear|काढा'), 'btn btn-ghost btn-sm')}
           ${btn(t('Apply|शोधा'))}
@@ -135,16 +174,10 @@ async function browse(c, m, suggest = false) {
     </div>
   </div>`
 
-  const promos = ['business', 'food', 'services'].includes(m) && page === 1
-    ? await rows(e, `SELECT p.* FROM live p JOIN live b ON b.id=p.parent WHERE p.module='ads' AND json_extract(p.details,'$.placement')='Directory' AND b.module=? ORDER BY p.featured DESC,p.updated DESC LIMIT 3`, m)
-    : []
   for (const p of promos) await metric(e, 'impression', p.id)
 
-  const iconCats = m && !q.category && page === 1
-    ? await rows(e, `SELECT c.id,c.en,c.mr,c.icon FROM categories c LEFT JOIN categories p ON p.id=c.parent WHERE c.module=? AND c.active=1 AND c.icon<>'' AND (c.parent IS NULL OR p.active=1) ORDER BY c.rank,c.id LIMIT 18`, m)
-    : []
   const iconNav = iconCats.length
-    ? `<div class="category-links">${iconCats.map(x => `<a href="?${h(new URLSearchParams({ ...q, category: x.id, page: 1 }))}"><img loading="lazy" src="/media/${h(x.icon)}/small" alt="">${h(x[c.lang])}</a>`).join('')}</div>`
+    ? `<div class="category-links">${iconCats.map(x => `<a href="?${h(cleanParams({ ...q, category: x.id, page: 1 }))}"><img loading="lazy" src="/media/${h(x.icon)}/small" alt="">${h(x[c.lang])}</a>`).join('')}</div>`
     : ''
 
   const banner = `<section class="page-banner compact-banner">
@@ -165,23 +198,83 @@ async function browse(c, m, suggest = false) {
     : ''
 
   const shownCount = posts.slice(0, 12).length
-  const resultsHeader = `<div class="results-meta"><span>${shownCount}${posts.length > 12 ? '+' : ''} ${shownCount === 1 && posts.length <= 12 ? t('listing found|जाहिरात आढळली') : t('listings found|जाहिराती आढळल्या')}</span></div>`
+  const resultsHeader = queryInvalid ? '' : `<div class="results-meta"><span>${shownCount}${posts.length > 12 ? '+' : ''} ${shownCount === 1 && posts.length <= 12 ? t('listing found|जाहिरात आढळली') : t('listings found|जाहिराती आढळल्या')}</span></div>`
   const useCompact = ['market', 'offers'].includes(m)
+  const cardOpts = {
+    compact: useCompact,
+    ...(activeFilterKeys.length ? {
+      clearUrl: L + '/' + (m || 'search'),
+      emptyTitle: t('No results match your current filters|सध्याच्या गाळणीशी जुळणाऱ्या जाहिराती नाहीत'),
+      emptyText: t('Try widening your price range, clearing a filter, or searching another area.|किंमत मर्यादा वाढवा, एखादी गाळणी काढा किंवा दुसरा परिसर तपासा.'),
+    } : {}),
+  }
 
-  return layout(title, banner + iconNav + quickChipRow + activePills + filters + promoBand + resultsHeader + cards(posts.slice(0, 12), { compact: useCompact }) + pager(posts.length > 12), {
-    public: !!m && !Object.keys(q).some(k => k !== 'page'),
+  return layout(title, banner + iconNav + quickChipRow + activePills + errorBanner + filters + promoBand + resultsHeader + (queryInvalid ? '' : cards(posts.slice(0, 12), cardOpts) + pager(posts.length > 12)), {
+    public: !queryInvalid && !!m && !Object.keys(q).some(k => k !== 'page'),
     image: bannerImg,
+    status: queryInvalid ? 400 : 200,
   })
 }
 
 async function home(c) {
-  const { e, url, L, t, nav, search, mod, layout, cards } = c
-  const sections = await rows(e, 'SELECT * FROM sections WHERE active=1 ORDER BY rank')
-  const latest = await rows(e, `SELECT * FROM (SELECT *,row_number() OVER(PARTITION BY module ORDER BY featured DESC,updated DESC) pos FROM live) WHERE pos<=4`)
-  const freshFeed = await rows(e, `SELECT * FROM live WHERE module<>'ads' ORDER BY featured DESC, updated DESC LIMIT 12`)
+  const { e, url, L, t, nav, search, mod, layout, cards, mr, name, href, money } = c
+  const nowSec = Math.floor(Date.now() / 1000)
+  const [sections, latest, freshFeed, popular, trends, siteRows, recentStories] = await Promise.all([
+    rows(e, 'SELECT * FROM sections WHERE active=1 ORDER BY rank'),
+    rows(e, `SELECT * FROM (SELECT *,row_number() OVER(PARTITION BY module ORDER BY featured DESC,updated DESC) pos FROM live) WHERE pos<=4`),
+    rows(e, `SELECT * FROM live WHERE module<>'ads' ORDER BY featured DESC, updated DESC LIMIT 12`),
+    rows(e, "SELECT item,sum(n) total FROM metrics WHERE kind='search' AND day>=date('now','-30 days') GROUP BY item ORDER BY total DESC LIMIT 5"),
+    rows(e, `SELECT p.*,sum(m.n) hits FROM live p JOIN metrics m ON m.item=p.id AND m.kind='view' WHERE m.day>=date('now','-7 days') GROUP BY p.id ORDER BY hits DESC LIMIT 4`),
+    rows(e, "SELECT key,value FROM settings WHERE key IN ('home_announcement_en','home_announcement_mr')"),
+    // Use MIN(at) of status='published' in immutable history so toggling featured/verified/edits
+    // never falsely revives a post older than 24 hours.
+    rows(e, `SELECT p.*, (SELECT min(at) FROM history h WHERE h.post=p.id AND h.status='published') AS publishedAt
+      FROM live p
+      WHERE (p.module<>'ads' OR json_extract(p.details,'$.placement')='Home')
+        AND coalesce((SELECT min(at) FROM history h WHERE h.post=p.id AND h.status='published'), p.updated) >= ?
+      ORDER BY publishedAt DESC, p.id DESC
+      LIMIT 24`, nowSec - 86400),
+  ])
+  const siteMap = Object.fromEntries(siteRows.map(x => [x.key, x.value]))
+  const announceText = (mr ? siteMap.home_announcement_mr : siteMap.home_announcement_en) || ''
+  const announcement = announceText.trim()
+    ? `<div class="wrap"><div class="site-announcement" role="status">${svgIcon('spark', 15)}<span>${h(announceText.trim())}</span></div></div>`
+    : ''
   const storyModules = ['offers', 'property', 'market', 'events', 'jobs', 'food', 'business']
-  const popular = await rows(e, "SELECT item,sum(n) total FROM metrics WHERE kind='search' AND day>=date('now','-30 days') GROUP BY item ORDER BY total DESC LIMIT 5")
-  const trends = await rows(e, `SELECT p.*,sum(m.n) hits FROM live p JOIN metrics m ON m.item=p.id AND m.kind='view' WHERE m.day>=date('now','-7 days') GROUP BY p.id ORDER BY hits DESC LIMIT 4`)
+
+  const storyLeftLabel = pubAt => {
+    const leftSec = Math.max(60, (Number(pubAt) || nowSec) + 86400 - nowSec)
+    const hrs = Math.floor(leftSec / 3600)
+    if (hrs >= 1) return { short: mr ? `${hrs} तास` : `${hrs}h`, full: mr ? `${hrs} तास बाकी` : `${hrs}h left` }
+    const mins = Math.max(1, Math.floor(leftSec / 60))
+    return { short: mr ? `${mins} मि` : `${mins}m`, full: mr ? `${mins} मिनिटे बाकी` : `${mins}m left` }
+  }
+  const storyPayload = recentStories.map(p => {
+    const d = JSON.parse(p.details)
+    const img = d.images?.[0]
+    const vid = d.videos?.[0]
+    const pubAt = Number(p.publishedAt || p.updated)
+    const left = storyLeftLabel(pubAt)
+    return {
+      id: p.id,
+      title: name(p),
+      module: mod(p.module),
+      moduleKey: p.module,
+      area: mr ? p.areamr : p.area,
+      excerpt: ((mr && d.bodyMr) || p.body || '').slice(0, 140),
+      price: p.price == null ? '' : money(p.price),
+      image: img ? `/media/${img}` : '',
+      thumb: img ? `/media/${img}/small` : MODULE_IMAGES[p.module],
+      video: vid ? `/media/${vid}` : '',
+      contact: d.contact || '',
+      whatsapp: d.whatsapp || '',
+      href: href(p),
+      verified: Boolean(p.verified),
+      leftShort: left.short,
+      leftFull: left.full,
+      postedAgo: relTime(pubAt, mr),
+    }
+  })
 
   const intro = t('Everything Local.|आपलं शहर.')
   const city = t('Everything Ambajogai.|आपलं अंबाजोगाई.')
@@ -210,6 +303,91 @@ async function home(c) {
   }
 
   const quickChips = ['offers', 'food', 'property', 'market', 'jobs', 'services']
+  const addStoryBubble = `<a class="ig-story ig-story-add" href="${L}/post" aria-label="${t('Post a new listing story|नवीन स्टोरी / जाहिरात द्या')}">
+    <span class="ig-ring ig-ring-add">
+      <span class="ig-avatar ig-avatar-add">
+        <span class="ig-add-icon" aria-hidden="true">＋</span>
+      </span>
+      <span class="ig-time-badge ig-badge-add">${t('24h|२४ तास')}</span>
+    </span>
+    <span class="ig-label">${t('Add post|पोस्ट द्या')}</span>
+    <span class="ig-sub">${t('Free · live 24h|मोफत · २४ तास')}</span>
+  </a>`
+
+  const liveStoryBubbles = storyPayload.map((st, idx) => `<a class="ig-story" href="${h(st.href)}" data-ig-story="${idx}" data-story-id="${h(st.id)}" aria-label="${h(st.title)} — ${h(st.module)} (${h(st.leftFull)})">
+    <span class="ig-ring${st.moduleKey === 'ads' ? ' ig-ring-ad' : ''}">
+      <span class="ig-avatar">
+        <img src="${h(st.thumb)}" alt="" loading="${idx < 6 ? 'eager' : 'lazy'}" decoding="async" width="72" height="72">
+        ${st.video ? '<span class="ig-video-dot" aria-hidden="true">▶</span>' : ''}
+      </span>
+      <span class="ig-time-badge">${h(st.leftShort)}</span>
+    </span>
+    <span class="ig-label">${h(st.title)}</span>
+    <span class="ig-sub">${h(st.moduleKey === 'ads' ? t('Ad|जाहिरात') : st.module)}</span>
+  </a>`).join('')
+
+  const fallbackCategoryBubbles = storyPayload.length ? '' : quickChips.map(k => `<a class="ig-story ig-story-cat" href="${L}/${k}" aria-label="${h(mod(k))}">
+    <span class="ig-ring ig-ring-cat">
+      <span class="ig-avatar">
+        <img src="${MODULE_IMAGES[k]}" alt="" loading="eager" decoding="async" width="72" height="72">
+      </span>
+    </span>
+    <span class="ig-label">${h(mod(k))}</span>
+    <span class="ig-sub">${t('Browse|पहा')}</span>
+  </a>`).join('')
+
+  const igStoriesSection = `<div class="ig-stories" aria-label="${t('24-hour live stories|२४ तासांच्या थेट स्टोरी')}">
+    <div class="ig-stories-head">
+      <span class="ig-live-title"><span class="ig-pulse" aria-hidden="true"></span>${t('Live Stories · 24h|थेट स्टोरी · २४ तास')}</span>
+      <span class="ig-live-meta">${storyPayload.length
+        ? `${storyPayload.length} ${storyPayload.length === 1 ? t('new post active|नवीन पोस्ट सक्रिय') : t('new posts active|नवीन पोस्ट सक्रिय')}`
+        : t('No new posts in the last 24h · auto-hides after 24h|गेल्या २४ तासांत नवीन पोस्ट नाही · २४ तासांनी आपोआप लपते')}</span>
+    </div>
+    <div class="ig-story-rail">
+      ${addStoryBubble}
+      ${liveStoryBubbles}
+      ${fallbackCategoryBubbles}
+    </div>
+  </div>`
+
+  const igStoryViewer = storyPayload.length
+    ? `<div class="ig-viewer" id="ig-story-viewer" hidden role="dialog" aria-modal="true" aria-label="${t('Story viewer|स्टोरी दर्शक')}">
+      <button class="ig-nav prev" type="button" data-ig-prev aria-label="${t('Previous story|मागील स्टोरी')}">${svgIcon('chevronL', 26)}</button>
+      <div class="ig-frame">
+        <div class="ig-progress-row" data-ig-progress></div>
+        <div class="ig-frame-head">
+          <img class="ig-head-avatar" data-ig-avatar alt="">
+          <div class="ig-head-meta">
+            <strong data-ig-title></strong>
+            <small data-ig-meta></small>
+          </div>
+          <button class="ig-icon-btn" type="button" data-ig-pause aria-label="${t('Pause or play story|स्टोरी थांबवा किंवा सुरू करा')}" aria-pressed="false">❚❚</button>
+          <button class="ig-icon-btn" type="button" data-ig-close aria-label="${t('Close story viewer|स्टोरी दर्शक बंद करा')}">${svgIcon('close', 20)}</button>
+        </div>
+        <div class="ig-stage" data-ig-stage>
+          <img class="ig-stage-img" data-ig-img alt="" hidden>
+          <video class="ig-stage-video" data-ig-video playsinline muted controls hidden></video>
+          <div class="ig-stage-card" data-ig-fallback hidden></div>
+          <button class="ig-tap ig-tap-left" type="button" data-ig-prev aria-label="${t('Previous story|मागील स्टोरी')}"></button>
+          <button class="ig-tap ig-tap-right" type="button" data-ig-next aria-label="${t('Next story|पुढील स्टोरी')}"></button>
+        </div>
+        <div class="ig-frame-foot">
+          <div class="ig-caption">
+            <span class="badge badge-deal" data-ig-price hidden></span>
+            <p data-ig-excerpt></p>
+          </div>
+          <div class="ig-actions">
+            <a class="btn btn-sm" data-ig-link href="#">${t('View listing →|संपूर्ण पहा →')}</a>
+            <a class="btn btn-ghost btn-sm" data-ig-call href="#" hidden>${svgIcon('phone', 14)} ${t('Call|फोन')}</a>
+            <a class="btn btn-whatsapp btn-sm" data-ig-wa href="#" rel="noopener noreferrer" hidden>WhatsApp</a>
+          </div>
+        </div>
+      </div>
+      <button class="ig-nav next" type="button" data-ig-next aria-label="${t('Next story|पुढील स्टोरी')}">${svgIcon('chevronR', 26)}</button>
+    </div>
+    <script type="application/json" id="ig-story-data">${JSON.stringify(storyPayload).replaceAll('<', '\\u003c')}</script>`
+    : ''
+
   const hero = `<section class="hero" aria-labelledby="hero-title">
     <img class="hero-bg" src="/city.jpg" alt="${t('Ambajogai heritage street at golden hour|सोनेरी प्रकाशातील अंबाजोगाईचा रस्ता')}" fetchpriority="high" decoding="async" width="1600" height="667">
     <div class="wrap">
@@ -217,16 +395,12 @@ async function home(c) {
         <p class="eyebrow">${t('Maharashtra · Beed district|महाराष्ट्र · बीड जिल्हा')}</p>
         <h1 id="hero-title">${intro}<em>${city}</em></h1>
         <p class="hero-lead">${t('Restaurant offers, homes for rent or sale, buy-and-sell deals, local jobs, trusted businesses and civic updates — completely free to browse.|रेस्टॉरंट ऑफर, विक्री व भाड्याची घरे, खरेदी-विक्री, स्थानिक नोकऱ्या, विश्वासार्ह व्यवसाय आणि शहरातील ताज्या घडामोडी — लॉग इन न करता शोधा.')}</p>
-        ${search}
-        <div class="quick-chips">
-          <span>${t('Popular:|लोकप्रिय:')}</span>
-          ${quickChips.map(k => `<a class="chip" href="${L}/${k}">${h(mod(k))}</a>`).join('')}
-        </div>
-        <div class="trust-bar">
-          <span class="trust-item">${svgIcon('eye', 16)} ${t('Browse without sign-in|लॉग इनशिवाय पहा')}</span>
-          <span class="trust-item">${svgIcon('shield', 16)} ${t('Reviewed before publishing|प्रसिद्धीपूर्वी तपासणी')}</span>
-          <span class="trust-item">${svgIcon('globe', 16)} ${t('English & मराठी|इंग्रजी व मराठी')}</span>
-        </div>
+      </div>
+      ${igStoriesSection}
+      <div class="trust-bar hero-trust-bar">
+        <span class="trust-item">${svgIcon('eye', 16)} ${t('Browse without sign-in|लॉग इनशिवाय पहा')}</span>
+        <span class="trust-item">${svgIcon('shield', 16)} ${t('Reviewed before publishing|प्रसिद्धीपूर्वी तपासणी')}</span>
+        <span class="trust-item">${svgIcon('globe', 16)} ${t('English & मराठी|इंग्रजी व मराठी')}</span>
       </div>
     </div>
   </section>`
@@ -411,7 +585,7 @@ async function home(c) {
     </div>
   </section>`
 
-  return layout(intro + ' ' + city, hero + stories + freshBlock + adsBlock + trendBlock + moreCats + pillars + howItWorks + trustCharter + ctaBand, {
+  return layout(intro + ' ' + city, announcement + hero + stories + freshBlock + adsBlock + trendBlock + moreCats + pillars + howItWorks + trustCharter + ctaBand + igStoryViewer, {
     public: true,
     home: true,
     image: '/city.jpg',
@@ -427,15 +601,20 @@ async function detail(c, m, slug, recordView = true) {
   const d = JSON.parse(p.details)
   const title = name(p)
   const body = (mr && d.bodyMr) || p.body
-  const related = await rows(e, 'SELECT * FROM live WHERE id<>? AND (parent=? OR module=?) ORDER BY (parent=?) DESC,updated DESC LIMIT 4', p.id, p.id, m, p.id)
-  const parent = p.parent && await one(e, 'SELECT * FROM live WHERE id=?', p.parent)
-  const saved = u && await one(e, 'SELECT 1 FROM saved WHERE uid=? AND post=?', u.id, p.id)
-
-  // Real poster credibility facts (zero private fields leaked — no phone, no ownerName!)
-  const ownerRow = await one(e, 'SELECT created FROM users WHERE id=?', p.owner)
-  const ownerCountRow = await one(e, 'SELECT count(*) n FROM live WHERE owner=?', p.owner)
+  const [related, parent, saved, ownerRow, ownerCountRow] = await Promise.all([
+    rows(e, 'SELECT * FROM live WHERE id<>? AND (parent=? OR module=?) ORDER BY (parent=?) DESC,updated DESC LIMIT 4', p.id, p.id, m, p.id),
+    p.parent ? one(e, 'SELECT * FROM live WHERE id=?', p.parent) : Promise.resolve(null),
+    u ? one(e, 'SELECT 1 FROM saved WHERE uid=? AND post=?', u.id, p.id) : Promise.resolve(null),
+    one(e, 'SELECT created,auth_method FROM users WHERE id=?', p.owner),
+    one(e, 'SELECT count(*) n FROM live WHERE owner=?', p.owner),
+  ])
   const memberSince = ownerRow?.created ? new Date(ownerRow.created * 1000).toLocaleDateString(mr ? 'mr-IN' : 'en-IN', { month: 'short', year: 'numeric' }) : ''
   const liveCount = ownerCountRow?.n || 1
+  const verifiedAccountLabel = ownerRow?.auth_method === 'google'
+    ? t('Google verified account|Google तपासलेले खाते')
+    : ownerRow?.auth_method === 'email'
+      ? t('Email verified account|ईमेल तपासलेले खाते')
+      : t('Mobile OTP verified account|मोबाइल OTP तपासलेले खाते')
 
   const imgList = d.images || []
   const videoList = d.videos || []
@@ -534,7 +713,7 @@ async function detail(c, m, slug, recordView = true) {
     <div class="rail-card credibility-card">
       <h3>${t('Listing trust profile|विश्वासार्हता माहिती')}</h3>
       <ul class="cred-list">
-        <li>${svgIcon('check', 15)}<span>${t('Mobile OTP verified account|मोबाइल OTP तपासलेले खाते')}</span></li>
+        <li>${svgIcon('check', 15)}<span>${verifiedAccountLabel}</span></li>
         ${memberSince ? `<li>${svgIcon('user', 15)}<span>${t('Member since|सदस्यत्वाची सुरुवात')} <strong>${h(memberSince)}</strong></span></li>` : ''}
         <li>${svgIcon('shield', 15)}<span>${liveCount} ${t('live reviewed listings|सक्रिय तपासलेल्या जाहिराती')}</span></li>
         ${p.verified ? `<li class="cred-verified">${svgIcon('check', 15)}<span>${t('Staff-verified business profile|कर्मचाऱ्यांनी पडताळलेला व्यवसाय')}</span></li>` : ''}

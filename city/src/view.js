@@ -93,12 +93,19 @@ const endsIn = (unix, mr) => {
   return (mr ? 'मुदत: ' : 'Ends ') + dateValue(unix).slice(0, 10)
 }
 
-const fmtShortMoney = n => {
+const fmtShortMoney = (n, mr = false) => {
   const num = Number(n)
   if (Number.isNaN(num)) return ''
-  if (num >= 10000000) return '₹' + (num / 10000000).toFixed(num % 10000000 === 0 ? 0 : 2) + ' Cr'
-  if (num >= 100000) return '₹' + (num / 100000).toFixed(num % 100000 === 0 ? 0 : 2) + ' L'
+  if (num >= 10000000) return '₹' + (num / 10000000).toFixed(num % 10000000 === 0 ? 0 : 2) + (mr ? ' कोटी' : ' Cr')
+  if (num >= 100000) return '₹' + (num / 100000).toFixed(num % 100000 === 0 ? 0 : 2) + (mr ? ' लाख' : ' L')
   return '₹' + num.toLocaleString('en-IN')
+}
+const cleanParams = obj => {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (v !== undefined && v !== null && String(v).trim() !== '' && !(k === 'page' && String(v) === '1')) p.set(k, String(v))
+  }
+  return p
 }
 
 function catalogView(c, items = []) {
@@ -149,20 +156,27 @@ const TERM_LABELS = {
   Sale: 'Sale|विक्री', Rent: 'Rent|भाडे', Lease: 'Lease|करार',
   Fixed: 'Fixed|ठरलेली', Negotiable: 'Negotiable|बोलणी',
   New: 'New|नवीन', Used: 'Used|वापरलेले', Refurbished: 'Refurbished|दुरुस्त',
+  'Full time': 'Full time|पूर्णवेळ', Full: 'Full time|पूर्णवेळ',
+  'Part time': 'Part time|अर्धवेळ', Part: 'Part time|अर्धवेळ',
+}
+const UNIT_LABELS = {
+  'sq ft': 'sq ft|चौ. फूट',
+  'sq m': 'sq m|चौ. मीटर',
+  acre: 'acre|एकर',
 }
 
 function cardSpecs(p, d, mr, t, money) {
   const pills = []
   if (p.module === 'property') {
     if (d.terms) pills.push(t(TERM_LABELS[d.terms] || d.terms))
-    if (d.beds) pills.push(`${d.beds} BHK`)
-    if (d.size) pills.push(`${d.size} ${d.unit || 'sq ft'}`)
+    if (d.beds) pills.push(mr ? `${d.beds} खोल्या` : `${d.beds} BHK`)
+    if (d.size) pills.push(`${d.size} ${t(UNIT_LABELS[d.unit] || d.unit || 'sq ft|चौ. फूट')}`)
     if (d.seller) pills.push(d.seller)
   } else if (p.module === 'market') {
     if (d.condition) pills.push(t(TERM_LABELS[d.condition] || d.condition))
     if (d.terms) pills.push(t(TERM_LABELS[d.terms] || d.terms))
   } else if (p.module === 'jobs') {
-    if (d.employment) pills.push(d.employment)
+    if (d.employment) pills.push(t(TERM_LABELS[d.employment] || d.employment))
     if (d.qualification) pills.push(d.qualification)
     pills.push(t('No fees|शुल्क नाही'))
   } else if (p.module === 'food') {
@@ -180,15 +194,17 @@ function cardSpecs(p, d, mr, t, money) {
 
 function cardPriceText(p, d, mr, money) {
   if (p.module === 'jobs' && p.price != null) {
-    const min = fmtShortMoney(p.price)
-    const max = d.salaryMax ? '–' + fmtShortMoney(d.salaryMax) : ''
+    const min = fmtShortMoney(p.price, mr)
+    const max = d.salaryMax ? '–' + fmtShortMoney(d.salaryMax, mr) : ''
     return `${min}${max}${mr ? '/महिना' : '/mo'}`
   }
   if (p.price == null) return ''
-  return p.price >= 100000 && p.module === 'property' ? fmtShortMoney(p.price) : money(p.price)
+  return p.price >= 100000 && p.module === 'property' ? fmtShortMoney(p.price, mr) : money(p.price)
 }
 
-function context(e, url, u, lang) {
+function context(e, url, u, lang, req = null) {
+  const rawTheme = req?.headers?.get('cookie')?.match(/(?:^|;\s*)ag_theme=(light|dark)(?:;|$)/)?.[1]
+  const ssrTheme = rawTheme === 'light' ? 'light' : 'dark'
   const mr = lang === 'mr'
   const L = '/' + lang
   const t = str => str?.split('|')[mr ? 1 : 0] || str?.split('|')[0] || ''
@@ -207,10 +223,9 @@ function context(e, url, u, lang) {
     ['market', 'Buy & sell|खरेदी विक्री'],
     ['jobs', 'Jobs|नोकरी'],
     ['business', 'Businesses|व्यवसाय'],
-    ['news', 'News|बातम्या'],
   ]
 
-  const search = `<form class="search" role="search" action="${L}/search">${svgIcon('search', 18, 'search-icon')}${input('q', q.q, 'search', `placeholder="${t('Search offers, homes, items, jobs…|ऑफर, घरे, वस्तू, नोकऱ्या शोधा…')}" aria-label="${t('Search|शोध')}" list="ideas" autocomplete="off" maxlength="75"`)}<datalist id="ideas"></datalist>${btn(t('Search|शोधा'))}</form>`
+  const search = `<form class="search" role="search" action="${L}/search">${svgIcon('search', 18, 'search-icon')}${input('q', q.q, 'search', `placeholder="${t('Search offers, homes, items, jobs…|ऑफर, घरे, वस्तू, नोकऱ्या शोधा…')}" aria-label="${t('Search|शोध')}" list="ideas" autocomplete="off" maxlength="75"`)}${q.location ? hidden('location', q.location) : ''}<datalist id="ideas"></datalist>${btn(t('Search|शोधा'))}</form>`
 
   const footer = {
     about: 'About|आमच्याबद्दल',
@@ -231,10 +246,11 @@ function context(e, url, u, lang) {
     : ''
 
   const currentSeg = url.pathname.split('/')[2] || ''
+  const coreDrawerKeys = ['offers', 'food', 'property', 'market', 'jobs', 'business', 'services']
   const sideLinks =
-    `<a href="${L}"${url.pathname === L ? ' class="current"' : ''}>${t('Home|मुख्यपृष्ठ')}</a>` +
-    link(L + '/search', t('Explore all listings|सर्व जाहिराती पहा'), currentSeg === 'search' ? 'current' : '') +
-    nav.map(k => link(L + '/' + k, mod(k), currentSeg === k ? 'current' : '')).join('')
+    `<a href="${L}"${url.pathname === L ? ' class="current" aria-current="page"' : ''}>${t('Home|मुख्यपृष्ठ')}</a>` +
+    link(L + '/search', t('All listings|सर्व जाहिराती'), currentSeg === 'search' ? 'current' : '') +
+    coreDrawerKeys.map(k => link(L + '/' + k, mod(k), currentSeg === k ? 'current' : '')).join('')
 
   async function layout(title, body, meta = {}) {
     const origin = e.MODE === 'production' ? 'https://ambajogai.com' : url.origin
@@ -247,14 +263,14 @@ function context(e, url, u, lang) {
     const mrAlt = origin + '/mr' + url.pathname.slice(3)
     const isHome = !!meta.home
     const isDetail = !!meta.detail
-    const locOptions = await places()
+    const navLink = (hrefUrl, label, active) => `<a href="${h(hrefUrl)}"${active ? ' class="current" aria-current="page"' : ''}>${h(label)}</a>`
 
     return new Response(`<!doctype html>
-<html lang="${lang}">
+<html lang="${lang}"${ssrTheme === 'light' ? ' data-theme="light"' : ''}>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#0c0c0b">
+  <meta name="theme-color" content="${ssrTheme === 'light' ? '#faf6ee' : '#0c0c0b'}">
   <title>${pageTitle}</title>
   <meta name="description" content="${desc}">
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
@@ -282,30 +298,24 @@ function context(e, url, u, lang) {
   <header class="site-header">
     <div class="wrap header-bar">
       <a class="brand" href="${L}" aria-label="${t('Ambajogai.com home|अंबाजोगाई डॉट कॉम मुख्यपृष्ठ')}">
-        <img class="brand-mark" src="/assets/mark.svg" alt="" width="38" height="38">
-        <span class="brand-text"><strong>AMBAJOGAI</strong><small>${t('CITY ECOSYSTEM|आपलं शहर')}</small></span>
+        <img class="brand-mark brand-mark-dark" src="/assets/logo-dark.svg" alt="" width="36" height="36">
+        <img class="brand-mark brand-mark-light" src="/assets/logo-light.svg" alt="" width="36" height="36">
+        <span class="brand-text"><strong>ambajogai<span class="brand-dot">.com</span></strong></span>
       </a>
-      <label class="loc-picker" aria-label="${t('Select area|परिसर निवडा')}">
-        ${svgIcon('pin', 14)}
-        <select data-loc-picker data-search-url="${L}/search">
-          <option value="">${t('All areas|सर्व परिसर')}</option>
-          ${locOptions.map(([id, label]) => opt(id, label, q.location)).join('')}
-        </select>
-      </label>
       <nav class="primary-nav" aria-label="${t('Main navigation|मुख्य नेव्हिगेशन')}">
-        ${topNavItems.map(([k, label]) => link(L + '/' + k, t(label), currentSeg === k ? 'current' : '')).join('')}
+        ${topNavItems.map(([k, label]) => navLink(L + '/' + k, t(label), currentSeg === k)).join('')}
         <button class="menu-toggle" type="button" data-menu-toggle aria-controls="site-drawer" aria-expanded="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
           <span>${t('More|अधिक')}</span>
         </button>
       </nav>
       <div class="header-tools">
-        <button class="icon-pill" type="button" data-theme-toggle aria-label="${t('Switch light or dark theme|गडद किंवा उजळ थीम बदला')}" title="${t('Daylight / Dark theme|उजळ / गडद थीम')}">
+        <button class="icon-pill" type="button" data-theme-toggle aria-pressed="${ssrTheme === 'light'}" aria-label="${t('Switch light or dark theme|गडद किंवा उजळ थीम बदला')}" title="${t('Daylight / Dark theme|उजळ / गडद थीम')}">
           <span class="theme-icon-sun">${svgIcon('sun', 16)}</span>
           <span class="theme-icon-moon">${svgIcon('moon', 16)}</span>
         </button>
         ${link(other + url.search, mr ? 'English' : 'मराठी', 'lang-pill')}
-        ${u?.can('manage') ? link(L + '/admin?tab=analytics', t('Admin dashboard|प्रशासन डॅशबोर्ड'), 'header-link') : ''}
+        ${u?.can('manage') ? link(L + '/admin?tab=analytics', t('Admin|प्रशासन'), 'header-link') : ''}
         ${accountLink}
         ${postLink}
         <button class="menu-toggle menu-toggle-desktop" type="button" data-menu-toggle aria-controls="site-drawer" aria-expanded="false" aria-label="${t('Open menu|मेनू उघडा')}">
@@ -343,30 +353,25 @@ function context(e, url, u, lang) {
 
   <footer class="site-footer">
     <div class="wrap">
-      <div class="footer-grid">
+      <div class="footer-grid footer-grid-simple">
         <div class="footer-brand">
           <a class="brand" href="${L}">
-            <img class="brand-mark" src="/assets/mark.svg" alt="" width="38" height="38">
-            <span class="brand-text"><strong>AMBAJOGAI</strong><small>.COM</small></span>
+            <img class="brand-mark brand-mark-dark" src="/assets/logo-dark.svg" alt="" width="36" height="36">
+            <img class="brand-mark brand-mark-light" src="/assets/logo-light.svg" alt="" width="36" height="36">
+            <span class="brand-text"><strong>ambajogai<span class="brand-dot">.com</span></strong></span>
           </a>
-          <p>${t('The trusted local city ecosystem for Ambajogai and nearby villages — offers, real estate, buy & sell, jobs, businesses and civic updates in English and Marathi.|अंबाजोगाई व आसपासच्या गावांसाठी विश्वासार्ह स्थानिक व्यासपीठ — ऑफर, मालमत्ता, खरेदी-विक्री, नोकऱ्या, व्यवसाय आणि शहरातील घडामोडी.')}</p>
+          <p>${t('Offers, homes, buy & sell, jobs and local businesses in Ambajogai.|अंबाजोगाईतील ऑफर, घरे, खरेदी-विक्री, नोकऱ्या आणि स्थानिक व्यवसाय.')}</p>
         </div>
         <div class="footer-col">
-          <h3>${t('Marketplace|बाजार व सेवा')}</h3>
+          <h3>${t('Explore|विभाग')}</h3>
           <ul>
             ${['offers', 'food', 'property', 'market', 'jobs', 'business'].map(k => `<li>${link(L + '/' + k, mod(k))}</li>`).join('')}
           </ul>
         </div>
         <div class="footer-col">
-          <h3>${t('City & Community|शहर व समुदाय')}</h3>
+          <h3>${t('Help & Trust|मदत व नियम')}</h3>
           <ul>
-            ${['services', 'news', 'events', 'education', 'healthcare', 'travel', 'community', 'ads'].map(k => `<li>${link(L + '/' + k, mod(k))}</li>`).join('')}
-          </ul>
-        </div>
-        <div class="footer-col">
-          <h3>${t('Trust & Safety|विश्वास व नियम')}</h3>
-          <ul>
-            ${Object.entries(footer).map(([k, v]) => `<li>${link(L + '/' + k, t(v))}</li>`).join('')}
+            ${['about', 'contact', 'privacy', 'terms', 'report'].map(k => `<li>${link(L + '/' + k, t(footer[k]))}</li>`).join('')}
           </ul>
         </div>
       </div>
@@ -386,6 +391,7 @@ function context(e, url, u, lang) {
   </nav>`}
 </body>
 </html>`, {
+      status: meta.status || 200,
       headers: {
         'content-type': 'text/html; charset=utf-8',
         ...(!meta.public || e.MODE !== 'production' ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
@@ -396,11 +402,11 @@ function context(e, url, u, lang) {
   function cards(items, opts = {}) {
     if (!items.length) {
       return `<div class="empty">
-        <h3>${t('No matching listings yet|अद्याप जुळणाऱ्या जाहिराती नाहीत')}</h3>
-        <p>${t('Try a different filter or area — or be the first to publish a reviewed listing for Ambajogai.|दुसरा परिसर किंवा शब्द वापरून पहा — किंवा अंबाजोगाईसाठी पहिली तपासलेली जाहिरात द्या.')}</p>
+        <h3>${h(opts.emptyTitle || t('No matching listings yet|अद्याप जुळणाऱ्या जाहिराती नाहीत'))}</h3>
+        <p>${h(opts.emptyText || t('Try a different filter or area — or be the first to publish a reviewed listing for Ambajogai.|दुसरा परिसर किंवा शब्द वापरून पहा — किंवा अंबाजोगाईसाठी पहिली तपासलेली जाहिरात द्या.'))}</p>
         <div class="empty-actions">
-          ${link(L, t('Explore categories|विभाग पहा'), 'btn btn-ghost btn-sm')}
-          ${link(L + '/post', '＋ ' + t('Post an ad|जाहिरात द्या'), 'btn btn-sm')}
+          ${opts.clearUrl ? link(opts.clearUrl, t('Clear all filters|सर्व गाळणी काढा'), 'btn btn-sm') : link(L, t('Explore categories|विभाग पहा'), 'btn btn-ghost btn-sm')}
+          ${link(L + '/post', '＋ ' + t('Post an ad|जाहिरात द्या'), opts.clearUrl ? 'btn btn-ghost btn-sm' : 'btn btn-sm')}
         </div>
       </div>`
     }
@@ -449,7 +455,7 @@ function context(e, url, u, lang) {
 
   const page = Math.max(1, Math.min(10000, parseInt(q.page) || 1))
   const pager = more => (page > 1 || more)
-    ? `<nav class="pager" aria-label="${t('Pagination|पृष्ठे')}">${page > 1 ? link('?' + new URLSearchParams({ ...q, page: page - 1 }), t('← Previous|← मागील')) : ''}${more ? link('?' + new URLSearchParams({ ...q, page: page + 1 }), t('Next →|पुढील →')) : ''}</nav>`
+    ? `<nav class="pager" aria-label="${t('Pagination|पृष्ठे')}">${page > 1 ? link('?' + cleanParams({ ...q, page: page - 1 }), t('← Previous|← मागील')) : ''}${more ? link('?' + cleanParams({ ...q, page: page + 1 }), t('Next →|पुढील →')) : ''}</nav>`
     : ''
 
   return { e, url, u, lang, mr, L, t, q, mod, name, places, cats, href, money, nav, footer, search, layout, cards, page, pager }
@@ -457,5 +463,5 @@ function context(e, url, u, lang) {
 
 export {
   context, h, input, hidden, opt, list, btn, field, form, link, optionPairs,
-  stages, stageBadgeClass, actions, catalogView, svgIcon, MODULE_IMAGES, relTime, endsIn, fmtShortMoney,
+  stages, stageBadgeClass, actions, catalogView, svgIcon, MODULE_IMAGES, relTime, endsIn, fmtShortMoney, cleanParams, TERM_LABELS,
 }

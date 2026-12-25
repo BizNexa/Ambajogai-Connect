@@ -50,8 +50,9 @@ async function upload(e,u,files,allowVideos=false){
 async function media(e,u,key,variant,req){
  assert(/^[a-f0-9-]{36}$/.test(key)&&(!variant||variant==='small'),404)
  const p=await one(e,`SELECT p.id,p.owner,p.module,EXISTS(SELECT 1 FROM live WHERE id=p.id) visible FROM posts p WHERE EXISTS(SELECT 1 FROM json_each(p.details,'$.images') j WHERE j.value=?) OR EXISTS(SELECT 1 FROM json_each(p.details,'$.videos') j WHERE j.value=?)`,key,key)
- const icon=p?null:await one(e,`SELECT c.id,c.active AND (c.parent IS NULL OR EXISTS(SELECT 1 FROM categories b WHERE b.id=c.parent AND b.active=1)) visible FROM categories c WHERE c.icon=?`,key)
- assert(p&&(p.visible||p.owner===u?.id||canReview(u,p.module))||icon&&(icon.visible||u?.can('manage')),404)
+ const pendingEdit=!p?await one(e,`SELECT pe.owner,p.module FROM post_edits pe JOIN posts p ON p.id=pe.post WHERE pe.status IN ('pending','review','changes') AND (EXISTS(SELECT 1 FROM json_each(pe.details,'$.images') j WHERE j.value=?) OR EXISTS(SELECT 1 FROM json_each(pe.details,'$.videos') j WHERE j.value=?)) LIMIT 1`,key,key):null
+ const icon=p||pendingEdit?null:await one(e,`SELECT c.id,c.active AND (c.parent IS NULL OR EXISTS(SELECT 1 FROM categories b WHERE b.id=c.parent AND b.active=1)) visible FROM categories c WHERE c.icon=?`,key)
+ assert(p&&(p.visible||p.owner===u?.id||canReview(u,p.module))||pendingEdit&&(pendingEdit.owner===u?.id||canReview(u,pendingEdit.module))||icon&&(icon.visible||u?.can('manage')),404)
  const file=await one(e,'SELECT content_type FROM media WHERE id=?',key)
  assert(file&&(!variant||file.content_type==='image/jpeg'),404)
  const objectKey=key+(variant?'/small':'')
@@ -81,7 +82,7 @@ async function media(e,u,key,variant,req){
  return new Response(obj.body,{status,headers})
 }
 async function cleanup(e){
- const stale=await rows(e,`SELECT id FROM media WHERE created<unixepoch()-86400 AND NOT EXISTS(SELECT 1 FROM posts p WHERE EXISTS(SELECT 1 FROM json_each(p.details,'$.images') j WHERE j.value=media.id) OR EXISTS(SELECT 1 FROM json_each(p.details,'$.videos') j WHERE j.value=media.id)) AND NOT EXISTS(SELECT 1 FROM categories WHERE icon=media.id) LIMIT 50`)
+ const stale=await rows(e,`SELECT id FROM media WHERE created<unixepoch()-86400 AND NOT EXISTS(SELECT 1 FROM posts p WHERE EXISTS(SELECT 1 FROM json_each(p.details,'$.images') j WHERE j.value=media.id) OR EXISTS(SELECT 1 FROM json_each(p.details,'$.videos') j WHERE j.value=media.id)) AND NOT EXISTS(SELECT 1 FROM post_edits pe WHERE pe.status IN ('pending','review','changes') AND (EXISTS(SELECT 1 FROM json_each(pe.details,'$.images') j WHERE j.value=media.id) OR EXISTS(SELECT 1 FROM json_each(pe.details,'$.videos') j WHERE j.value=media.id))) AND NOT EXISTS(SELECT 1 FROM categories WHERE icon=media.id) LIMIT 50`)
  for(const {id} of stale){
   await e.MEDIA.delete([id,id+'/small'])
   await run(e,'DELETE FROM media WHERE id=?',id)

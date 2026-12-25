@@ -39,6 +39,14 @@ jobs:
       TURNSTILE_SITE: ${{ vars.TURNSTILE_SITE }}
       SEARCH_CONSOLE: ${{ vars.SEARCH_CONSOLE }}
       PUBLIC_CONTACT: ${{ vars.PUBLIC_CONTACT }}
+      FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
+      FIREBASE_AUTH_DOMAIN: ${{ vars.FIREBASE_AUTH_DOMAIN }}
+      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+      EMAIL_PROVIDER: ${{ vars.EMAIL_PROVIDER }}
+      EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+      EMAIL_DAILY_LIMIT: ${{ vars.EMAIL_DAILY_LIMIT }}
+      SMS_PROVIDER: ${{ vars.SMS_PROVIDER }}
+      ENABLE_QUEUES: ${{ vars.ENABLE_QUEUES }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,8 +61,13 @@ jobs:
         run: |
           set -euo pipefail
           secrets=$(npx wrangler secret list --config runtime.json)
-          for key in OTP_KEY MSG91_KEY MSG91_TEMPLATE TURNSTILE_SECRET; do
-            jq -e --arg key "$key" 'any(.[]; .name == $key)' <<< "$secrets" >/dev/null
+          required=("OTP_KEY")
+          if [[ -n "${TURNSTILE_SITE:-}" ]]; then required+=("TURNSTILE_SECRET"); fi
+          if [[ "${EMAIL_PROVIDER:-}" == "resend" ]]; then required+=("RESEND_KEY"); fi
+          if [[ "${EMAIL_PROVIDER:-}" == "brevo" ]]; then required+=("BREVO_KEY"); fi
+          if [[ "${SMS_PROVIDER:-}" == "msg91" ]]; then required+=("MSG91_KEY" "MSG91_TEMPLATE"); fi
+          for key in "${required[@]}"; do
+            jq -e --arg key "$key" 'any(.[]; .name == $key)' <<< "$secrets" >/dev/null || { echo "Missing Cloudflare secret: $key"; exit 1; }
           done
           npx wrangler d1 migrations apply DB --remote --config runtime.json
           npx wrangler deploy --config runtime.json

@@ -117,14 +117,18 @@ test('structured business and restaurant catalogues stay private until approved 
  const results=await req(e,'/mr/search?q='+encodeURIComponent('तांब्याचे भांडे'));match(await results.text(),/मराठी business नोंद/)
  const edit=await req(e,'/en/edit/'+p.id,owner);match(await edit.text(),/value="Copper pot"/)
  equal((await req(e,'/en/submit',owner,{...f,id:p.id,version:'3',catalogName0:'New copper pot'})).status,303)
- equal((await req(e,path)).status,404)
- equal((await moderate(e,staff,p.id,'approved',4)).status,303);equal((await moderate(e,staff,p.id,'published',5)).status,303)
+ // Old live version stays online until edit is approved!
+ const liveBeforeApproval=await req(e,path);equal(liveBeforeApproval.status,200)
+ const liveHtmlBefore=await liveBeforeApproval.text()
+ match(liveHtmlBefore,/Copper pot/);equal(liveHtmlBefore.includes('New copper pot'),false)
+ const stagedEdit=e.sqlite.prepare("SELECT * FROM post_edits WHERE post=? AND status='pending'").get(p.id);ok(stagedEdit)
+ equal((await req(e,'/en/review-edit',staff,{editId:stagedEdit.id,editVersion:String(stagedEdit.version),status:'approved'})).status,303)
  match(await (await req(e,path)).text(),/New copper pot/)
  const restaurant={...fixture(e,'food'),catalogMode:'1',catalogName0:'Misal',catalogNameMr0:'मिसळ',catalogKind0:'menu',catalogPrice0:'60'}
  equal((await req(e,'/en/submit',owner,restaurant)).status,303)
  const food=e.sqlite.prepare("SELECT * FROM posts WHERE module='food'").get();await publish(e,staff,food.id)
  match(await (await req(e,'/mr/food/'+food.slug)).text(),/मिसळ/)
- for(const [tab,label] of [['queue','गाळणी'],['users','भूमिका'],['home','क्रम'],['categories','प्रकाराचे चित्र'],['reports','प्रलंबित तक्रारी नाहीत'],['analytics','दैनिक भेटी'],['audit','इतिहास']]){
+ for(const [tab,label] of [['queue','गाळणी'],['edits','प्रस्तावित बदल|बदल'],['verify','पडताळणी'],['ads','जाहिराती'],['users','भूमिका'],['home','क्रम'],['categories','प्रकाराचे चित्र'],['reports','प्रलंबित तक्रारी नाहीत'],['analytics','दैनिक भेटी'],['audit','इतिहास']]){
   const page=await req(e,'/mr/admin?tab='+tab,staff);equal(page.status,200,tab);match(await page.text(),new RegExp(label))
  }
 })

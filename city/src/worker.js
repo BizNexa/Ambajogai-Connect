@@ -1,8 +1,8 @@
-import {one,rows,run,statement,assert,now,log,limit,uid} from './auth.js'
+import {one,rows,run,statement,assert,AppError,now,log,limit,uid} from './auth.js'
 import {modules,profiles,spec,labels,choices,numeric,links,canPost,canReview,oldRecord,allowed,dateValue} from './domain.js'
 import {context,h,input,hidden,opt,list,btn,field,form,link,optionPairs,stages,actions} from './view.js'
 import {identity,send,verify,sendEmailOtp,verifyEmailOtp,loginWithFirebaseGoogle,local} from './auth.js'
-import {change,submit} from './domain.js'
+import {change,submit,reviewEdit,withdrawEdit} from './domain.js'
 import {home,detail,browse,metric} from './public.js'
 import {editor,account} from './personal.js'
 import {admin,manage} from './staff.js'
@@ -59,6 +59,12 @@ async function post(c,req,k){
  }else if(k==='change'){
   await change(e,u,f)
   if(u.staff&&(await oldRecord(e,f.id)).owner!==u.id)return redirect(L+'/admin/'+f.id)
+ }else if(k==='review-edit'){
+  const postId=await reviewEdit(e,u,f)
+  return redirect(L+'/admin/edit/'+encodeURIComponent(f.editId||''))
+ }else if(k==='withdraw-edit'){
+  await withdrawEdit(e,u,f)
+  return redirect(L+'/account')
  }else if(k==='manage'){
   assert(u.can('manage'),403)
   const files=formData.getAll('images').filter(file=>file.size)
@@ -101,12 +107,12 @@ async function route(req,e){
  if(url.pathname==='/')return redirect('/en')
  if(url.pathname==='/robots.txt')return new Response('User-agent: *\n'+(e.MODE==='production'?'Allow: /\nSitemap: '+url.origin+'/sitemap.xml':'Disallow: /'))
  if(url.pathname==='/sitemap.xml')return sitemap(e,url)
- const [,lang,k='',id='',...rest]=url.pathname.split('/')
- assert(!rest.length,404)
+ const [,lang,k='',id='',extraSeg,...rest]=url.pathname.split('/')
+ assert(!rest.length&&(!extraSeg||(lang==='en'||lang==='mr')&&k==='admin'&&id==='edit'),404)
  const u=req.headers.has('cookie')?await identity(e,req):null
  if(lang==='media')return media(e,u,k,id,req)
  assert(lang==='en'||lang==='mr',404)
- const c=context(e,url,u,lang)
+ const c=context(e,url,u,lang,req)
  const {L,q,layout,t,footer}=c
  if(req.method==='POST')return post(c,req,k)
  if(!k){if(req.method==='GET')await metric(e,'visit','home');return home(c)}
@@ -122,7 +128,7 @@ async function route(req,e){
   if(req.method==='GET')await metric(e,'visit',k)
   return response
  }
- if(['send','verify','send-email','verify-email','auth'].includes(k))return redirect(L+'/login')
+ if(['send','verify','send-email','verify-email','auth','review-edit','withdraw-edit'].includes(k))return redirect(L+(u?'/account':'/login'))
  if(k==='login'){
   const title=t('Sign in or register|लॉग इन किंवा नोंदणी')
   const fbReady=Boolean(e.FIREBASE_API_KEY&&e.FIREBASE_AUTH_DOMAIN&&e.FIREBASE_PROJECT_ID)
@@ -134,19 +140,20 @@ async function route(req,e){
   const emailBlock=emailConfigured
     ? `<div class="auth-divider">${t('or email OTP|किंवा ईमेल OTP')}</div>${form(L+'/send-email',field(t('Email address|ईमेल पत्ता'),input('email','','email','required autocomplete="email" maxlength="120" placeholder="you@example.com"'))+(!dev&&e.TURNSTILE_SITE&&e.TURNSTILE_SECRET?`<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script><div class="cf-turnstile" data-sitekey="${h(e.TURNSTILE_SITE)}" data-action="login"></div>`:'')+btn(t('Send Email OTP|ईमेलवर कोड पाठवा'),'','','btn btn-gold-outline btn-block'))}`
     : ''
-  const smsShow=dev||Boolean(e.SMS_PROVIDER==='msg91'&&e.MSG91_KEY&&e.MSG91_TEMPLATE)
-  const smsBlock=smsShow
-    ? `<details class="auth-alt-toggle"${dev?' open':''}><summary>${t('Or sign in with Indian mobile (+91 SMS OTP)|किंवा मोबाइल क्रमांकाने लॉग इन (+९१ SMS OTP)')}</summary>${form(L+'/send',field(t('Indian mobile number (+91)|मोबाइल क्रमांक (+९१)'),input('phone','','tel','pattern="[6-9][0-9]{9}" required autocomplete="tel-national" maxlength="10" placeholder="98XXXXXXXX"'))+(dev?'<p class="review-notice">Development · Check the local terminal for your code.</p>':`<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script><div class="cf-turnstile" data-sitekey="${h(e.TURNSTILE_SITE)}" data-action="login"></div>`)+btn(t('Send OTP|कोड पाठवा'),'','','btn btn-block'))}</details>`
-    : ''
-  return layout(title,`<article class="paper paper-narrow"><div class="auth-steps"><div class="auth-step active"><b>1</b>${t('Sign in|लॉग इन')}</div><div class="auth-step"><b>2</b>${t('Account ready|खाते तयार')}</div></div><h1>${title}</h1><p>${t('Free, passwordless sign-in for Ambajogai residents and businesses.|अंबाजोगाई रहिवासी आणि व्यवसायांसाठी मोफत, पासवर्डशिवाय लॉग इन.')}</p>${googleBlock}${emailBlock}${smsBlock}<div class="auth-privacy-note"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></svg><span>${t('Your sign-in email and phone number stay strictly private. They are used only for account security and moderation.|तुमचा लॉग इन ईमेल व मोबाइल क्रमांक नेहमी खाजगी राहतात.')}</span></div><p class="row">${link(L+'/privacy',t(footer.privacy),'section-link')} · ${link(L+'/terms',t(footer.terms),'section-link')}</p></article>`)
+  return layout(title,`<article class="paper paper-narrow"><div class="auth-steps"><div class="auth-step active"><b>1</b>${t('Sign in|लॉग इन')}</div><div class="auth-step"><b>2</b>${t('Account ready|खाते तयार')}</div></div><h1>${title}</h1><p>${t('Free, passwordless sign-in for Ambajogai residents and businesses.|अंबाजोगाई रहिवासी आणि व्यवसायांसाठी मोफत, पासवर्डशिवाय लॉग इन.')}</p>${googleBlock}${emailBlock}<div class="auth-privacy-note"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></svg><span>${t('Your sign-in email stays strictly private. It is used only for account security and moderation.|तुमचा लॉग इन ईमेल नेहमी खाजगी राहतो. तो केवळ खाते सुरक्षा आणि तपासणीसाठी वापरला जातो.')}</span></div><p class="row">${link(L+'/privacy',t(footer.privacy),'section-link')} · ${link(L+'/terms',t(footer.terms),'section-link')}</p></article>`)
  }
  if(Object.hasOwn(footer,k)){
   const contact=e.PUBLIC_CONTACT?link('mailto:'+e.PUBLIC_CONTACT,e.PUBLIC_CONTACT,'btn btn-gold-outline btn-sm'):link(L+'/report',t('Contact moderation|व्यवस्थापकांना कळवा'),'btn btn-gold-outline btn-sm')
-  const info={about:'Ambajogai.com brings together local businesses, restaurant offers, real estate, buy-and-sell classifieds, jobs, events and city news for Ambajogai and nearby villages. Residents can browse freely without signing in; every published listing is reviewed by staff.|अंबाजोगाई व आसपासच्या गावांसाठी स्थानिक व्यवसाय, रेस्टॉरंट ऑफर, मालमत्ता, खरेदी-विक्री, नोकऱ्या, कार्यक्रम व बातम्या एकाच ठिकाणी. लॉग इनशिवाय शोधा; प्रत्येक प्रसिद्ध नोंद तपासली जाते.',privacy:'Your mobile number is used strictly for OTP sign-in and moderation accountability. Only contact details deliberately entered into a listing are displayed publicly. Revisions and review decisions are retained. Contact us to request correction or removal.|मोबाइल क्रमांक केवळ प्रवेश व तपासणीसाठी वापरला जातो. जाहिरातीतील संपर्कच सार्वजनिक असतो. बदलांचा इतिहास जतन केला जातो. दुरुस्ती किंवा काढून टाकण्यासाठी संपर्क करा.',terms:'Post only accurate information you have permission to share. All listings are reviewed before going public and may be edited or removed. Transactions take place directly between the parties involved.|अधिकृत आणि योग्य माहितीच द्या. सर्व जाहिराती प्रसिद्धीपूर्वी तपासल्या जातात व काढल्या जाऊ शकतात. व्यवहार संबंधित व्यक्तींमध्ये थेट होतो.',guidelines:'Use original photos, current prices and valid expiry dates. One listing per item or service. No illegal goods, impersonation, duplicate ads or advance-fee job postings.|स्वतःचे फोटो, योग्य किंमत व मुदत तारीख द्या. एका वस्तूसाठी एकच नोंद. बेकायदेशीर वस्तू, बनावट जाहिराती व आगाऊ शुल्क घेणाऱ्या नोकऱ्या निषिद्ध.',disclaimer:'Verify sellers, property ownership, documents and employers directly before transacting. Ambajogai.com does not handle payments or guarantee any offer, product or job.|विक्रेता, मालकी, कागदपत्रे आणि नोकरीची थेट खात्री करा. आम्ही पेमेंट हाताळत नाही किंवा कोणत्याही ऑफर, वस्तू वा नोकरीची हमी देत नाही.',advertise:'Posting during the initial release is free. Publish an approved business profile before creating dated offers or labelled advertisements. Advertising never affects organic approval.|प्रारंभिक टप्प्यात जाहिरात मोफत आहे. ऑफर किंवा प्रायोजित जाहिरातीसाठी प्रथम व्यवसाय प्रोफाइल प्रकाशित करा. जाहिरातीचा इतरांच्या मंजुरीवर परिणाम होत नाही.'}
+  const info={about:'Ambajogai.com brings together local businesses, restaurant offers, real estate, buy-and-sell classifieds, jobs, events and city news for Ambajogai and nearby villages. Residents can browse freely without signing in; every published listing and edit is reviewed by staff.|अंबाजोगाई व आसपासच्या गावांसाठी स्थानिक व्यवसाय, रेस्टॉरंट ऑफर, मालमत्ता, खरेदी-विक्री, नोकऱ्या, कार्यक्रम व बातम्या एकाच ठिकाणी. लॉग इनशिवाय शोधा; प्रत्येक प्रसिद्ध नोंद व बदल तपासला जातो.',privacy:'Your sign-in details — Google account email or Email OTP address — are used strictly for authentication, account security and moderation accountability, and are never published or sold. Only contact details deliberately entered into a listing are displayed publicly. Listing revisions, pending edits and review decisions are retained in an audit history. Contact us to request correction or removal.|तुमची लॉग इन माहिती — Google ईमेल किंवा ईमेल OTP पत्ता — केवळ प्रवेश, खाते सुरक्षा आणि तपासणीसाठी वापरली जाते; ती कधीही सार्वजनिक किंवा विकली जात नाही. फक्त जाहिरातीमध्ये स्वतः दिलेला संपर्कच सार्वजनिक दिसतो. आवृत्त्या, प्रलंबित बदल व तपासणी निर्णय नोंदीत ठेवले जातात. दुरुस्ती किंवा काढून टाकण्यासाठी संपर्क करा.',terms:'Post only accurate information you have permission to share. All listings and edits are reviewed before going public and may be modified or removed. Transactions take place directly between the parties involved.|अधिकृत आणि योग्य माहितीच द्या. सर्व जाहिराती आणि बदल प्रसिद्धीपूर्वी तपासले जातात व काढले जाऊ शकतात. व्यवहार संबंधित व्यक्तींमध्ये थेट होतो.',guidelines:'Use original photos, current prices and valid expiry dates. One listing per item or service. No illegal goods, impersonation, duplicate ads or advance-fee job postings.|स्वतःचे फोटो, योग्य किंमत व मुदत तारीख द्या. एका वस्तूसाठी एकच नोंद. बेकायदेशीर वस्तू, बनावट जाहिराती व आगाऊ शुल्क घेणाऱ्या नोकऱ्या निषिद्ध.',disclaimer:'Verify sellers, property ownership, documents and employers directly before transacting. Ambajogai.com does not handle payments or guarantee any offer, product or job.|विक्रेता, मालकी, कागदपत्रे आणि नोकरीची थेट खात्री करा. आम्ही पेमेंट हाताळत नाही किंवा कोणत्याही ऑफर, वस्तू वा नोकरीची हमी देत नाही.',advertise:'Posting during the initial release is free. Publish an approved business profile before creating dated offers or labelled advertisements. Advertising never affects organic approval.|प्रारंभिक टप्प्यात जाहिरात मोफत आहे. ऑफर किंवा प्रायोजित जाहिरातीसाठी प्रथम व्यवसाय प्रोफाइल प्रकाशित करा. जाहिरातीचा इतरांच्या मंजुरीवर परिणाम होत नाही.'}
   const report=u?form(L+'/report',hidden('id',q.id)+field(t('Reason or listing URL|कारण किंवा लिंक'),'<textarea name="message" maxlength="700" required></textarea>')+btn(t('Submit|पाठवा'))):link(L+'/login',t('Sign in to report|तक्रारीसाठी लॉग इन करा'),'btn btn-sm')
   return layout(t(footer[k]),`<article class="paper prose-card"><span class="eyebrow">${t('Ambajogai.com · Policy & Help|अंबाजोगाई डॉट कॉम · मदत')}</span><h1>${t(footer[k])}</h1><p>${t(info[k])}</p><div class="row">${k==='report'?report:k==='advertise'?link(L+'/post',t('Post|जाहिरात द्या'),'btn btn-sm'):contact}${link(L,t('Back to home|मुख्यपृष्ठावर जा'),'btn btn-ghost btn-sm')}</div></article>`,{public:k!=='report'})
  }
- if(k==='admin'){assert(u,403);return admin(c,id)}
+ if(k==='admin'){
+  assert(u,403)
+  const [,, ,segA='',segB='']=url.pathname.split('/')
+  if(segA==='edit'&&segB)return admin(c,segB,'edit')
+  return admin(c,id)
+ }
  assert(['account','post','edit'].includes(k),404)
  if(!u)return redirect(L+'/login')
  if(k==='account')return account(c)
@@ -156,11 +163,12 @@ async function handle(req,e){
  let res
  try{res=await route(req,e)}
  catch(err){
-  const status=err instanceof Response?err.status:500
+  const status=err instanceof AppError||err instanceof Response?err.status:500
   if(status===500)console.error('request failed',err.name,err.stack?.split('\n')[1])
   const mr=new URL(req.url).pathname.startsWith('/mr')
   const messages={400:'Check the required fields and dates.|माहिती व तारीख तपासा.',401:'Code or session invalid or expired.|कोड किंवा सत्र वैध नाही.',403:'Access denied.|परवानगी नाही.',404:'Page unavailable.|पृष्ठ उपलब्ध नाही.',409:'This record changed. Reload before continuing.|माहिती बदलली आहे. पुन्हा उघडा.',413:'The submission is too large. Reduce the images or text.|माहिती मोठी आहे. फोटो किंवा मजकूर कमी करा.',415:'Unsupported submission format.|माहितीचा प्रकार समर्थित नाही.',429:'Too many attempts. Try again later.|काही वेळाने पुन्हा प्रयत्न करा.',503:'Sign-in service unavailable.|लॉग इन सेवा उपलब्ध नाही.'}
-  res=new Response(`<!doctype html><html lang="${mr?'mr':'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${status} · Ambajogai.com</title><link rel="icon" href="/assets/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/city.css"></head><body><main class="wrap"><div class="error-card"><h1>${status}</h1><p>${(messages[status]||'Unable to complete request.|विनंती पूर्ण झाली नाही.').split('|')[mr?1:0]}</p><div class="empty-actions">${status===401?`<a class="btn btn-sm" href="/${mr?'mr':'en'}/login">${mr?'पुन्हा लॉग इन करा':'Try sign in again'}</a>`:`<a class="btn btn-sm" href="/${mr?'mr':'en'}">${mr?'मुख्यपृष्ठ':'Home'}</a>`}<a class="btn btn-ghost btn-sm" href="/${mr?'mr':'en'}/search">${mr?'जाहिराती पहा':'Browse listings'}</a></div></div></main></body></html>`,{status,headers:{'content-type':'text/html; charset=utf-8','X-Robots-Tag':'noindex'}})
+  const detailText=err instanceof AppError?(mr?err.mr:err.en):(messages[status]||'Unable to complete request.|विनंती पूर्ण झाली नाही.').split('|')[mr?1:0]
+  res=new Response(`<!doctype html><html lang="${mr?'mr':'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${status} · Ambajogai.com</title><link rel="icon" href="/assets/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/city.css"></head><body><main class="wrap"><div class="error-card"><h1>${status}</h1><p>${h(detailText)}</p><div class="empty-actions">${status===401?`<a class="btn btn-sm" href="/${mr?'mr':'en'}/login">${mr?'पुन्हा लॉग इन करा':'Try sign in again'}</a>`:`<a class="btn btn-sm" href="/${mr?'mr':'en'}">${mr?'मुख्यपृष्ठ':'Home'}</a>`}<a class="btn btn-ghost btn-sm" href="/${mr?'mr':'en'}/search">${mr?'जाहिराती पहा':'Browse listings'}</a></div></div></main></body></html>`,{status,headers:{'content-type':'text/html; charset=utf-8','X-Robots-Tag':'noindex'}})
  }
  const headers=new Headers(res.headers)
  headers.set('Cache-Control','private, no-store')
@@ -168,6 +176,7 @@ async function handle(req,e){
  headers.set('X-Frame-Options','DENY')
  headers.set('Permissions-Policy','camera=(), microphone=(), geolocation=()')
  headers.set('Referrer-Policy','same-origin')
+ if(e.MODE==='production')headers.set('Strict-Transport-Security','max-age=31536000; includeSubDomains')
  const development=local(e,new URL(req.url))
  const fb=Boolean(e.FIREBASE_API_KEY&&e.FIREBASE_AUTH_DOMAIN&&e.FIREBASE_PROJECT_ID)
  const fbScripts=fb?' https://www.gstatic.com https://apis.google.com':''

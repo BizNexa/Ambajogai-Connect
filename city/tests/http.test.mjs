@@ -81,10 +81,14 @@ test('Worker requests, private uploads, management, publication and expiry',asyn
  equal((await post('save',citizen,{id:p.id})).status,303)
  equal((await post('report',citizen,{id:p.id,message:'Check'})).status,200)
  equal((await get('/en/account',citizen)).status,200)
- const edit={...data,id:p.id,version:3}
+ const edit={...data,id:p.id,version:3,title:'Updated bicycle'}
  equal((await post('submit',citizen,edit)).status,303)
- equal((await get(img)).status,404)
- await action('approved',4);await action('published',5)
+ // Old live version & media remain visible while edit waits for approval
+ equal((await get(img)).status,200)
+ match(await (await get(path)).text(),/Bicycle &lt;script&gt;/)
+ const ed=e.sqlite.prepare("SELECT * FROM post_edits WHERE post=? AND status='pending'").get(p.id)
+ equal((await post('review-edit',staff,{editId:ed.id,editVersion:String(ed.version),status:'approved'})).status,303)
+ match(await (await get(path)).text(),/Updated bicycle/)
  e.sqlite.exec("UPDATE posts SET ends=unixepoch()-1,version=version+1")
  equal((await get(path)).status,404)
  await maintenance(e)
